@@ -99,23 +99,52 @@ export function App() {
     return activeList.is_public;
   }, [isCloud, activeList, profile, shareCodeInUrl]);
 
-  const loadProfile = useCallback(async (userId: string, email?: string | null) => {
-    const supabase = getSupabase();
-    if (!supabase) return;
-    const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-    if (data) {
-      setProfile({ ...(data as UserProfile), email });
-    } else {
-      setProfile({
-        id: userId,
-        display_name: email?.split('@')[0] ?? 'User',
-        avatar_url: null,
-        anilist_id: null,
-        anilist_username: null,
-        email,
-      });
-    }
-  }, []);
+  const loadProfile = useCallback(
+    async (
+      userId: string,
+      email?: string | null,
+      metadata?: Record<string, unknown> | null,
+    ) => {
+      const supabase = getSupabase();
+      if (!supabase) return;
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('*')
+        .eq('id', userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error('Failed to load profile:', error);
+      }
+
+      if (data) {
+        setProfile({ ...(data as UserProfile), email });
+      } else {
+        const metaName =
+          (metadata?.full_name as string | undefined) ??
+          (metadata?.name as string | undefined) ??
+          (metadata?.anilist_username as string | undefined) ??
+          email?.split('@')[0] ??
+          'User';
+        const metaAvatar =
+          (metadata?.avatar_url as string | undefined) ??
+          (metadata?.picture as string | undefined) ??
+          null;
+        const metaAniListId = metadata?.anilist_id ? Number(metadata.anilist_id) : null;
+        const metaAniListUsername = (metadata?.anilist_username as string | undefined) ?? null;
+
+        setProfile({
+          id: userId,
+          display_name: metaName,
+          avatar_url: metaAvatar,
+          anilist_id: metaAniListId,
+          anilist_username: metaAniListUsername,
+          email,
+        });
+      }
+    },
+    [],
+  );
 
   // 1. Initialize Auth & handle AniList OAuth callback
   useEffect(() => {
@@ -141,13 +170,21 @@ export function App() {
       if (supabase) {
         const { data } = await supabase.auth.getSession();
         if (data.session?.user && mounted) {
-          await loadProfile(data.session.user.id, data.session.user.email);
+          await loadProfile(
+            data.session.user.id,
+            data.session.user.email,
+            data.session.user.user_metadata,
+          );
         }
 
         supabase.auth.onAuthStateChange((_event, session) => {
           if (!mounted) return;
           if (session?.user) {
-            loadProfile(session.user.id, session.user.email);
+            loadProfile(
+              session.user.id,
+              session.user.email,
+              session.user.user_metadata,
+            );
           } else {
             setProfile(null);
           }
@@ -309,14 +346,25 @@ export function App() {
   const handleCreateList = async (mode: ListMode) => {
     const defaultTitle =
       mode === 'anilist_score' ? 'AniList Score Ranking' : 'New Anime Tier List';
-    const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
-    setLists((prev) => [full.list, ...prev]);
-    setActiveList(full.list);
-    setActiveMode(mode);
-    setTiers(full.tiers);
-    setItems([]);
-    window.location.hash = `#/list/${full.list.id}`;
-    showToast(`Created "${full.list.title}"`);
+    try {
+      const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
+      setLists((prev) => [full.list, ...prev]);
+      setActiveList(full.list);
+      setActiveMode(mode);
+      setTiers(full.tiers);
+      setItems([]);
+      window.location.hash = `#/list/${full.list.id}`;
+      showToast(`Created "${full.list.title}"`);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'Failed to create tier list.';
+      console.error('Failed to create tier list:', err);
+      showToast(message, 'err');
+    }
   };
 
   const handleDeleteList = async (listId: string) => {

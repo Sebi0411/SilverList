@@ -132,7 +132,7 @@ Deno.serve(async (req) => {
 
       const variables: Record<string, unknown> = { userId: Number(tokenRow.anilist_id) };
       if (body.status && body.status !== 'all') {
-        variables.status = body.status;
+        variables.status = body.status.toUpperCase();
       }
 
       const gqlRes = await fetch(ANILIST_GRAPHQL, {

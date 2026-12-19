@@ -224,10 +224,19 @@ create policy "Users can update own profile"
   on public.profiles for update using (auth.uid() = id);
 
 -- Tier lists policies
+-- Check owner/public/share_code inline on the row so INSERT ... RETURNING * always succeeds
 drop policy if exists "View accessible tier lists" on public.tier_lists;
 create policy "View accessible tier lists"
   on public.tier_lists for select
-  using (public.can_view_list(id));
+  using (
+    is_public = true
+    or (auth.uid() is not null and owner_id = auth.uid())
+    or (
+      public.request_share_code() is not null
+      and share_code = public.request_share_code()
+    )
+    or public.can_view_list(id)
+  );
 
 drop policy if exists "Authenticated users create own tier lists" on public.tier_lists;
 create policy "Authenticated users create own tier lists"
@@ -338,6 +347,23 @@ begin
   return jsonb_build_object('ok', true, 'user_id', found_user_id, 'email', lower(target_email), 'role', target_role);
 end;
 $$;
+
+-- Explicit table & function grants for Supabase client roles
+-- (Required on newer Supabase projects where default privileges may not auto-grant public tables)
+grant usage on schema public to anon, authenticated;
+
+grant select, update on public.profiles to authenticated;
+grant select on public.profiles to anon;
+
+grant select, insert, update, delete on public.tier_lists to anon, authenticated;
+grant select, insert, update, delete on public.tiers to anon, authenticated;
+grant select, insert, update, delete on public.tier_items to anon, authenticated;
+grant select, insert, update, delete on public.list_collaborators to authenticated;
+
+grant execute on function public.can_view_list(uuid) to anon, authenticated;
+grant execute on function public.can_edit_list(uuid) to anon, authenticated;
+grant execute on function public.request_share_code() to anon, authenticated;
+grant execute on function public.add_collaborator_by_email(uuid, text, text) to authenticated;
 
 -- Enable Supabase Realtime on collaborative tables
 do $$

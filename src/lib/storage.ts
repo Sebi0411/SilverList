@@ -475,7 +475,16 @@ export async function fetchAniListAnimeList(options: {
       },
     });
     if (error || data?.error) {
-      throw new Error(data?.error ?? error?.message ?? 'Failed to fetch your AniList.');
+      let message = data?.error ?? error?.message ?? 'Failed to fetch your AniList.';
+      if (!data?.error && error && 'context' in error && error.context instanceof Response) {
+        try {
+          const errBody = await error.context.json();
+          if (errBody?.error) message = String(errBody.error);
+        } catch {
+          // ignore parse failure
+        }
+      }
+      throw new Error(message);
     }
     return (data?.items ?? []) as AniListAnimeEntry[];
   }
