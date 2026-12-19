@@ -319,10 +319,10 @@ export function TierBoard({
           >
             <option value="all">All Statuses</option>
             <option value="completed">Completed</option>
-            <option value="watching">Watching</option>
-            <option value="on_hold">On Hold</option>
+            <option value="current">Watching</option>
+            <option value="paused">Paused</option>
             <option value="dropped">Dropped</option>
-            <option value="plan_to_watch">Plan to Watch</option>
+            <option value="planning">Planning</option>
           </select>
 
           <span className="text-xs text-zinc-500">
@@ -331,7 +331,7 @@ export function TierBoard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {mode === 'mal_score' && !readOnly && (
+          {mode === 'anilist_score' && !readOnly && (
             <button
               onClick={onAutoArrangeByScore}
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
@@ -354,7 +354,7 @@ export function TierBoard({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500"
               >
                 <Download className="h-3.5 w-3.5" />
-                Import MAL
+                Import AniList
               </button>
             </>
           )}
@@ -406,7 +406,7 @@ export function TierBoard({
                   <DroppableRowContainer
                     id={tier.id}
                     emptyLabel={
-                      mode === 'mal_score' && tier.score_min !== null
+                      mode === 'anilist_score' && tier.score_min !== null
                         ? `No anime rated ${tier.score_min}${tier.score_max !== tier.score_min ? `–${tier.score_max}` : ''}`
                         : 'Drag anime here'
                     }
@@ -486,14 +486,14 @@ export function TierBoard({
         <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3">
           <div className="mb-2 flex items-center justify-between px-1">
             <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              {mode === 'mal_score' ? 'Unrated / Other Entries' : 'Unranked Pool'} ({unrankedItems.length})
+              {mode === 'anilist_score' ? 'Unrated / Other Entries' : 'Unranked Pool'} ({unrankedItems.length})
             </h3>
             {items.length === 0 && !readOnly && (
               <button
                 onClick={onOpenImport}
                 className="text-xs font-medium text-indigo-400 hover:text-indigo-300"
               >
-                Import from MyAnimeList to get started →
+                Import from AniList to get started →
               </button>
             )}
           </div>
@@ -503,7 +503,7 @@ export function TierBoard({
           >
             <DroppableRowContainer
               id={UNRANKED_ID}
-              emptyLabel="No unranked anime here. Drag items back to unrank them or import a MAL list."
+              emptyLabel="No unranked anime here. Drag items back to unrank them or import an AniList list."
             >
               {unrankedItems.map((item) => (
                 <SortableAnimeCard

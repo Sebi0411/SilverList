@@ -1,11 +1,11 @@
-export type ListMode = 'manual' | 'mal_score';
+export type ListMode = 'manual' | 'anilist_score';
 
 export interface UserProfile {
   id: string;
   display_name: string | null;
   avatar_url: string | null;
-  mal_id: number | null;
-  mal_username: string | null;
+  anilist_id: number | null;
+  anilist_username: string | null;
   email?: string | null;
 }
 
@@ -13,7 +13,7 @@ export interface TierList {
   id: string;
   title: string;
   mode: ListMode;
-  mal_username: string | null;
+  anilist_username: string | null;
   owner_id: string | null;
   is_public: boolean;
   share_code: string;
@@ -35,7 +35,7 @@ export interface TierItem {
   id: string;
   list_id: string;
   tier_id: string | null;
-  mal_id: number;
+  anilist_id: number;
   title: string;
   cover_url: string | null;
   user_score: number;
@@ -54,8 +54,8 @@ export interface Collaborator {
   created_at: string;
 }
 
-export interface MalAnimeEntry {
-  mal_id: number;
+export interface AniListAnimeEntry {
+  anilist_id: number;
   title: string;
   cover_url: string | null;
   user_score: number;

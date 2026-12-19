@@ -1,4 +1,4 @@
--- SilverList Supabase Schema
+-- SilverList Supabase Schema (AniList Edition)
 -- Run this in Supabase SQL Editor (or via `supabase db push`)
 
 create extension if not exists pgcrypto;
@@ -8,18 +8,17 @@ create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   display_name text,
   avatar_url text,
-  mal_id bigint unique,
-  mal_username text,
+  anilist_id bigint unique,
+  anilist_username text,
   updated_at timestamptz not null default now()
 );
 
--- 2. Protected MAL OAuth Tokens (service role only — RLS enabled, zero client policies)
-create table if not exists public.mal_tokens (
+-- 2. Protected AniList OAuth Tokens (service role only — RLS enabled, zero client policies)
+create table if not exists public.anilist_tokens (
   user_id uuid primary key references auth.users(id) on delete cascade,
-  mal_id bigint not null,
-  mal_username text not null,
+  anilist_id bigint not null,
+  anilist_username text not null,
   access_token text not null,
-  refresh_token text,
   expires_at timestamptz,
   updated_at timestamptz not null default now()
 );
@@ -28,8 +27,8 @@ create table if not exists public.mal_tokens (
 create table if not exists public.tier_lists (
   id uuid primary key default gen_random_uuid(),
   title text not null default 'My Anime Tier List',
-  mode text not null default 'manual' check (mode in ('manual', 'mal_score')),
-  mal_username text,
+  mode text not null default 'manual' check (mode in ('manual', 'anilist_score')),
+  anilist_username text,
   owner_id uuid references auth.users(id) on delete set null,
   is_public boolean not null default false,
   share_code text not null default encode(gen_random_bytes(12), 'hex'),
@@ -58,7 +57,7 @@ create table if not exists public.tier_items (
   id uuid primary key default gen_random_uuid(),
   list_id uuid not null references public.tier_lists(id) on delete cascade,
   tier_id uuid references public.tiers(id) on delete set null,
-  mal_id bigint not null,
+  anilist_id bigint not null,
   title text not null,
   cover_url text,
   user_score integer default 0,
@@ -70,7 +69,7 @@ create table if not exists public.tier_items (
 );
 
 create index if not exists idx_tier_items_list_id on public.tier_items(list_id, tier_id, position);
-create unique index if not exists idx_tier_items_unique_mal on public.tier_items(list_id, mal_id);
+create unique index if not exists idx_tier_items_unique_anilist on public.tier_items(list_id, anilist_id);
 
 -- 6. Collaborators (account-based sharing)
 create table if not exists public.list_collaborators (
@@ -163,19 +162,24 @@ security definer
 set search_path = public
 as $$
 begin
-  insert into public.profiles (id, display_name, avatar_url, mal_id, mal_username)
+  insert into public.profiles (id, display_name, avatar_url, anilist_id, anilist_username)
   values (
     new.id,
-    coalesce(new.raw_user_meta_data ->> 'full_name', new.raw_user_meta_data ->> 'name', new.raw_user_meta_data ->> 'mal_username', split_part(new.email, '@', 1)),
+    coalesce(
+      new.raw_user_meta_data ->> 'full_name',
+      new.raw_user_meta_data ->> 'name',
+      new.raw_user_meta_data ->> 'anilist_username',
+      split_part(new.email, '@', 1)
+    ),
     coalesce(new.raw_user_meta_data ->> 'avatar_url', new.raw_user_meta_data ->> 'picture'),
-    nullif(new.raw_user_meta_data ->> 'mal_id', '')::bigint,
-    new.raw_user_meta_data ->> 'mal_username'
+    nullif(new.raw_user_meta_data ->> 'anilist_id', '')::bigint,
+    new.raw_user_meta_data ->> 'anilist_username'
   )
   on conflict (id) do update set
     display_name = coalesce(excluded.display_name, public.profiles.display_name),
     avatar_url = coalesce(excluded.avatar_url, public.profiles.avatar_url),
-    mal_id = coalesce(excluded.mal_id, public.profiles.mal_id),
-    mal_username = coalesce(excluded.mal_username, public.profiles.mal_username),
+    anilist_id = coalesce(excluded.anilist_id, public.profiles.anilist_id),
+    anilist_username = coalesce(excluded.anilist_username, public.profiles.anilist_username),
     updated_at = now();
   return new;
 end;
@@ -204,75 +208,91 @@ create trigger trg_tier_lists_updated
 
 -- Enable RLS
 alter table public.profiles enable row level security;
-alter table public.mal_tokens enable row level security;
+alter table public.anilist_tokens enable row level security;
 alter table public.tier_lists enable row level security;
 alter table public.tiers enable row level security;
 alter table public.tier_items enable row level security;
 alter table public.list_collaborators enable row level security;
 
 -- Profiles policies
+drop policy if exists "Users can view profiles" on public.profiles;
 create policy "Users can view profiles"
   on public.profiles for select using (true);
 
+drop policy if exists "Users can update own profile" on public.profiles;
 create policy "Users can update own profile"
   on public.profiles for update using (auth.uid() = id);
 
 -- Tier lists policies
+drop policy if exists "View accessible tier lists" on public.tier_lists;
 create policy "View accessible tier lists"
   on public.tier_lists for select
   using (public.can_view_list(id));
 
+drop policy if exists "Authenticated users create own tier lists" on public.tier_lists;
 create policy "Authenticated users create own tier lists"
   on public.tier_lists for insert
   with check (auth.uid() is not null and owner_id = auth.uid());
 
+drop policy if exists "Editors update tier lists" on public.tier_lists;
 create policy "Editors update tier lists"
   on public.tier_lists for update
   using (public.can_edit_list(id));
 
+drop policy if exists "Owners delete tier lists" on public.tier_lists;
 create policy "Owners delete tier lists"
   on public.tier_lists for delete
   using (auth.uid() is not null and owner_id = auth.uid());
 
 -- Tiers policies
+drop policy if exists "View tiers of accessible lists" on public.tiers;
 create policy "View tiers of accessible lists"
   on public.tiers for select
   using (public.can_view_list(list_id));
 
+drop policy if exists "Editors insert tiers" on public.tiers;
 create policy "Editors insert tiers"
   on public.tiers for insert
   with check (public.can_edit_list(list_id));
 
+drop policy if exists "Editors update tiers" on public.tiers;
 create policy "Editors update tiers"
   on public.tiers for update
   using (public.can_edit_list(list_id));
 
+drop policy if exists "Editors delete tiers" on public.tiers;
 create policy "Editors delete tiers"
   on public.tiers for delete
   using (public.can_edit_list(list_id));
 
 -- Tier items policies
+drop policy if exists "View items of accessible lists" on public.tier_items;
 create policy "View items of accessible lists"
   on public.tier_items for select
   using (public.can_view_list(list_id));
 
+drop policy if exists "Editors insert items" on public.tier_items;
 create policy "Editors insert items"
   on public.tier_items for insert
   with check (public.can_edit_list(list_id));
 
+drop policy if exists "Editors update items" on public.tier_items;
 create policy "Editors update items"
   on public.tier_items for update
   using (public.can_edit_list(list_id));
 
+drop policy if exists "Editors delete items" on public.tier_items;
 create policy "Editors delete items"
   on public.tier_items for delete
   using (public.can_edit_list(list_id));
 
 -- Collaborators policies
+drop policy if exists "View collaborators on accessible lists" on public.list_collaborators;
 create policy "View collaborators on accessible lists"
   on public.list_collaborators for select
   using (public.can_view_list(list_id));
 
+drop policy if exists "Owners manage collaborators" on public.list_collaborators;
 create policy "Owners manage collaborators"
   on public.list_collaborators for all
   using (
@@ -320,6 +340,20 @@ end;
 $$;
 
 -- Enable Supabase Realtime on collaborative tables
-alter publication supabase_realtime add table public.tier_lists;
-alter publication supabase_realtime add table public.tiers;
-alter publication supabase_realtime add table public.tier_items;
+do $$
+begin
+  alter publication supabase_realtime add table public.tier_lists;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.tiers;
+exception when duplicate_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.tier_items;
+exception when duplicate_object then null;
+end $$;

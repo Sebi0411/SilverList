@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
 import type {
+  AniListAnimeEntry,
   ListMode,
-  MalAnimeEntry,
   PresenceMember,
   TierItem,
   TierList,
@@ -15,7 +15,7 @@ import { AuthModal } from './components/AuthModal';
 import { ShareModal } from './components/ShareModal';
 import { ImportModal } from './components/ImportModal';
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
-import { handleMalOAuthCallbackIfPresent } from './lib/malAuth';
+import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
   createTierList,
   deleteTierList,
@@ -61,7 +61,7 @@ export function App() {
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [linkMalOnly, setLinkMalOnly] = useState(false);
+  const [linkAniListOnly, setLinkAniListOnly] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
 
@@ -95,11 +95,10 @@ export function App() {
     if (!isCloud || !activeList) return false;
     if (profile && activeList.owner_id === profile.id) return false;
     if (shareCodeInUrl && activeList.share_code === shareCodeInUrl) return false;
-    if (profile) return false; // RLS enforces editor vs viewer on server
+    if (profile) return false;
     return activeList.is_public;
   }, [isCloud, activeList, profile, shareCodeInUrl]);
 
-  // Load user profile from Supabase
   const loadProfile = useCallback(async (userId: string, email?: string | null) => {
     const supabase = getSupabase();
     if (!supabase) return;
@@ -111,14 +110,14 @@ export function App() {
         id: userId,
         display_name: email?.split('@')[0] ?? 'User',
         avatar_url: null,
-        mal_id: null,
-        mal_username: null,
+        anilist_id: null,
+        anilist_username: null,
         email,
       });
     }
   }, []);
 
-  // 1. Initialize Auth & handle MAL OAuth callback
+  // 1. Initialize Auth & handle AniList OAuth callback
   useEffect(() => {
     let mounted = true;
     const init = async () => {
@@ -127,14 +126,14 @@ export function App() {
         return;
       }
 
-      const callbackResult = await handleMalOAuthCallbackIfPresent();
+      const callbackResult = await handleAniListOAuthCallbackIfPresent();
       if (callbackResult.handled && mounted) {
         if (callbackResult.error) {
           showToast(callbackResult.error, 'err');
         } else if (callbackResult.linked) {
-          showToast(`Linked MyAnimeList account: ${callbackResult.malUsername}`);
+          showToast(`Linked AniList account: ${callbackResult.anilistUsername}`);
         } else {
-          showToast(`Signed in as ${callbackResult.malUsername} via MyAnimeList!`);
+          showToast(`Signed in as ${callbackResult.anilistUsername} via AniList!`);
         }
       }
 
@@ -164,7 +163,6 @@ export function App() {
     };
   }, [loadProfile, showToast]);
 
-  // 2. Load a specific list into state
   const openList = useCallback(
     async (listId: string, shareCode: string | null = null) => {
       setLoadingList(true);
@@ -188,7 +186,7 @@ export function App() {
     [showToast],
   );
 
-  // 3. Load lists & respond to hash route changes
+  // 2. Load lists & respond to hash route changes
   useEffect(() => {
     if (!authReady) return;
     let active = true;
@@ -232,7 +230,7 @@ export function App() {
     };
   }, [authReady, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 4. Subscribe to Supabase Realtime + Presence for live collaborative editing
+  // 3. Supabase Realtime + Presence
   useEffect(() => {
     if (!isCloud || !activeList) {
       setPresenceMembers([]);
@@ -273,14 +271,13 @@ export function App() {
       )
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<PresenceMember>();
-        const members = Object.values(state).flat();
-        setPresenceMembers(members);
+        setPresenceMembers(Object.values(state).flat());
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
           await channel.track({
             clientId: clientIdRef.current,
-            name: profile?.display_name ?? profile?.mal_username ?? 'Guest',
+            name: profile?.display_name ?? profile?.anilist_username ?? 'Guest',
             avatarUrl: profile?.avatar_url ?? null,
             isGuest: !profile,
             color: guestColorRef.current,
@@ -311,7 +308,7 @@ export function App() {
 
   const handleCreateList = async (mode: ListMode) => {
     const defaultTitle =
-      mode === 'mal_score' ? 'MAL Score Ranking' : 'New Anime Tier List';
+      mode === 'anilist_score' ? 'AniList Score Ranking' : 'New Anime Tier List';
     const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
     setLists((prev) => [full.list, ...prev]);
     setActiveList(full.list);
@@ -400,10 +397,10 @@ export function App() {
     }));
     setItems(rearranged);
     saveItemsOrder(rearranged, isCloud);
-    showToast('Re-arranged anime by MAL profile scores!');
+    showToast('Re-arranged anime by AniList profile scores!');
   };
 
-  const handleImport = async (entries: MalAnimeEntry[], sourceUsername: string | null) => {
+  const handleImport = async (entries: AniListAnimeEntry[], sourceUsername: string | null) => {
     if (!activeList) return;
     const saved = await importAnimeEntries(
       activeList.id,
@@ -414,10 +411,10 @@ export function App() {
     );
     setItems(saved);
     if (sourceUsername) {
-      await updateListMeta(activeList.id, { mal_username: sourceUsername }, isCloud);
-      setActiveList((prev) => (prev ? { ...prev, mal_username: sourceUsername } : prev));
+      await updateListMeta(activeList.id, { anilist_username: sourceUsername }, isCloud);
+      setActiveList((prev) => (prev ? { ...prev, anilist_username: sourceUsername } : prev));
     }
-    showToast(`Imported ${entries.length} anime from ${sourceUsername ?? 'MyAnimeList'}!`);
+    showToast(`Imported ${entries.length} anime from ${sourceUsername ?? 'AniList'}!`);
   };
 
   const handleTitleChange = (title: string) => {
@@ -454,11 +451,11 @@ export function App() {
         presenceMembers={presenceMembers}
         onOpenShare={() => setShareModalOpen(true)}
         onOpenAuth={() => {
-          setLinkMalOnly(false);
+          setLinkAniListOnly(false);
           setAuthModalOpen(true);
         }}
-        onOpenLinkMal={() => {
-          setLinkMalOnly(true);
+        onOpenLinkAniList={() => {
+          setLinkAniListOnly(true);
           setAuthModalOpen(true);
         }}
         onSignOut={handleSignOut}
@@ -472,7 +469,6 @@ export function App() {
           </div>
         ) : activeList ? (
           <div className="space-y-4">
-            {/* List Title & Meta */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex-1 min-w-[220px]">
                 <input
@@ -483,12 +479,12 @@ export function App() {
                   className="w-full max-w-xl bg-transparent text-2xl font-extrabold tracking-tight text-white outline-none focus:rounded-lg focus:bg-zinc-900 focus:px-2 sm:text-3xl"
                 />
                 <p className="mt-1 text-xs text-zinc-500">
-                  {activeList.mode === 'mal_score'
-                    ? 'Auto-Score Tier List • Buckets anime by MAL profile score (1–10).'
+                  {activeList.mode === 'anilist_score'
+                    ? 'Auto-Score Tier List • Buckets anime by AniList score (normalized to 1–10).'
                     : 'Manual Tier List • Drag and drop anime freely across custom tiers.'}
-                  {activeList.mal_username && (
+                  {activeList.anilist_username && (
                     <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-300">
-                      Source: {activeList.mal_username}
+                      Source: {activeList.anilist_username}
                     </span>
                   )}
                 </p>
@@ -520,7 +516,7 @@ export function App() {
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 py-24 text-center">
             <h2 className="text-xl font-bold text-white">No tier lists yet</h2>
             <p className="mt-1 max-w-sm text-sm text-zinc-400">
-              Create your first manual or auto-score anime tier list and import entries from MyAnimeList.
+              Create your first manual or auto-score anime tier list and import entries from AniList.
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
               <button
@@ -530,7 +526,7 @@ export function App() {
                 New Manual Tier List
               </button>
               <button
-                onClick={() => handleCreateList('mal_score')}
+                onClick={() => handleCreateList('anilist_score')}
                 className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/25"
               >
                 New Auto-Score Tier List
@@ -540,11 +536,10 @@ export function App() {
         )}
       </main>
 
-      {/* Modals */}
       <AuthModal
         isOpen={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        linkModeOnly={linkMalOnly}
+        linkModeOnly={linkAniListOnly}
       />
 
       <ShareModal
@@ -563,15 +558,14 @@ export function App() {
         onClose={() => setImportModalOpen(false)}
         mode={activeList?.mode ?? activeMode}
         profile={profile}
-        defaultUsername={activeList?.mal_username}
+        defaultUsername={activeList?.anilist_username}
         onImport={handleImport}
-        onOpenLinkMal={() => {
-          setLinkMalOnly(true);
+        onOpenLinkAniList={() => {
+          setLinkAniListOnly(true);
           setAuthModalOpen(true);
         }}
       />
 
-      {/* Toast Notification */}
       {toast && (
         <div
           className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl ${

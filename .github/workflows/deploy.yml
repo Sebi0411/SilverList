@@ -34,8 +34,8 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_MAL_CLIENT_ID: ${{ secrets.VITE_MAL_CLIENT_ID }}
-          VITE_MAL_REDIRECT_URI: ${{ secrets.VITE_MAL_REDIRECT_URI }}
+          VITE_ANILIST_CLIENT_ID: ${{ secrets.VITE_ANILIST_CLIENT_ID }}
+          VITE_ANILIST_REDIRECT_URI: ${{ secrets.VITE_ANILIST_REDIRECT_URI }}
         run: npm run build
 
       - name: Upload Pages artifact

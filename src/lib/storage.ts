@@ -1,4 +1,11 @@
-import type { Collaborator, ListMode, MalAnimeEntry, TierItem, TierList, TierRow } from '../types';
+import type {
+  AniListAnimeEntry,
+  Collaborator,
+  ListMode,
+  TierItem,
+  TierList,
+  TierRow,
+} from '../types';
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './supabase';
 import {
   createDefaultManualTiers,
@@ -9,9 +16,38 @@ import {
   SAMPLE_ANIME_ENTRIES,
 } from './sampleData';
 
-const LOCAL_LISTS_KEY = 'silverlist_local_lists_v1';
-const LOCAL_TIERS_KEY = 'silverlist_local_tiers_v1';
-const LOCAL_ITEMS_KEY = 'silverlist_local_items_v1';
+const LOCAL_LISTS_KEY = 'silverlist_local_lists_v2';
+const LOCAL_TIERS_KEY = 'silverlist_local_tiers_v2';
+const LOCAL_ITEMS_KEY = 'silverlist_local_items_v2';
+
+const ANILIST_GRAPHQL_URL = 'https://graphql.anilist.co';
+
+const PUBLIC_LIST_QUERY = `
+  query ($userName: String, $status: MediaListStatus) {
+    MediaListCollection(userName: $userName, type: ANIME, status: $status) {
+      lists {
+        entries {
+          score(format: POINT_10)
+          status
+          progress
+          media {
+            id
+            episodes
+            title {
+              english
+              romaji
+              native
+            }
+            coverImage {
+              large
+              medium
+            }
+          }
+        }
+      }
+    }
+  }
+`;
 
 function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -45,7 +81,7 @@ export function ensureLocalSeed(): TierList[] {
       id: manualId,
       title: 'Community Favorites (Demo)',
       mode: 'manual',
-      mal_username: null,
+      anilist_username: null,
       owner_id: null,
       is_public: false,
       share_code: generateShareCode(),
@@ -54,9 +90,9 @@ export function ensureLocalSeed(): TierList[] {
     },
     {
       id: scoreId,
-      title: 'MAL Score Ranking (Demo)',
-      mode: 'mal_score',
-      mal_username: 'DemoUser',
+      title: 'AniList Score Ranking (Demo)',
+      mode: 'anilist_score',
+      anilist_username: 'DemoUser',
       owner_id: null,
       is_public: false,
       share_code: generateShareCode(),
@@ -115,14 +151,21 @@ export async function fetchMyLists(userId: string | null): Promise<TierList[]> {
   return (data ?? []) as TierList[];
 }
 
-export async function fetchFullList(listId: string, shareCode?: string | null): Promise<FullListData | null> {
+export async function fetchFullList(
+  listId: string,
+  shareCode?: string | null,
+): Promise<FullListData | null> {
   if (isSupabaseConfigured) {
     const supabase = shareCode ? setShareCodeHeader(shareCode) : getSupabase();
     if (supabase) {
       const [listRes, tiersRes, itemsRes] = await Promise.all([
         supabase.from('tier_lists').select('*').eq('id', listId).maybeSingle(),
         supabase.from('tiers').select('*').eq('list_id', listId).order('position', { ascending: true }),
-        supabase.from('tier_items').select('*').eq('list_id', listId).order('position', { ascending: true }),
+        supabase
+          .from('tier_items')
+          .select('*')
+          .eq('list_id', listId)
+          .order('position', { ascending: true }),
       ]);
 
       if (listRes.data) {
@@ -154,7 +197,7 @@ export async function createTierList(
   title: string,
   mode: ListMode,
   userId: string | null,
-  malUsername: string | null = null,
+  anilistUsername: string | null = null,
 ): Promise<FullListData> {
   if (isSupabaseConfigured && userId) {
     const supabase = getSupabase()!;
@@ -164,7 +207,7 @@ export async function createTierList(
         title,
         mode,
         owner_id: userId,
-        mal_username: malUsername,
+        anilist_username: anilistUsername,
       })
       .select('*')
       .single();
@@ -173,7 +216,7 @@ export async function createTierList(
     const list = listData as TierList;
 
     const templateTiers =
-      mode === 'mal_score' ? createDefaultScoreTiers(list.id) : createDefaultManualTiers(list.id);
+      mode === 'anilist_score' ? createDefaultScoreTiers(list.id) : createDefaultManualTiers(list.id);
 
     const { data: tiersData, error: tiersErr } = await supabase
       .from('tiers')
@@ -195,7 +238,7 @@ export async function createTierList(
     id: generateLocalId(),
     title,
     mode,
-    mal_username: malUsername,
+    anilist_username: anilistUsername,
     owner_id: userId,
     is_public: false,
     share_code: generateShareCode(),
@@ -204,7 +247,7 @@ export async function createTierList(
   };
 
   const tiers: TierRow[] = (
-    mode === 'mal_score' ? createDefaultScoreTiers(list.id) : createDefaultManualTiers(list.id)
+    mode === 'anilist_score' ? createDefaultScoreTiers(list.id) : createDefaultManualTiers(list.id)
   ).map((t) => ({ ...t, id: generateLocalId() }));
 
   writeLocal(LOCAL_LISTS_KEY, [list, ...readLocal<TierList[]>(LOCAL_LISTS_KEY, [])]);
@@ -215,7 +258,7 @@ export async function createTierList(
 
 export async function updateListMeta(
   listId: string,
-  patch: Partial<Pick<TierList, 'title' | 'mal_username' | 'is_public'>>,
+  patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public'>>,
   isCloud: boolean,
 ): Promise<void> {
   if (isCloud && isSupabaseConfigured) {
@@ -240,9 +283,18 @@ export async function deleteTierList(listId: string, isCloud: boolean): Promise<
     return;
   }
 
-  writeLocal(LOCAL_LISTS_KEY, readLocal<TierList[]>(LOCAL_LISTS_KEY, []).filter((l) => l.id !== listId));
-  writeLocal(LOCAL_TIERS_KEY, readLocal<TierRow[]>(LOCAL_TIERS_KEY, []).filter((t) => t.list_id !== listId));
-  writeLocal(LOCAL_ITEMS_KEY, readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.list_id !== listId));
+  writeLocal(
+    LOCAL_LISTS_KEY,
+    readLocal<TierList[]>(LOCAL_LISTS_KEY, []).filter((l) => l.id !== listId),
+  );
+  writeLocal(
+    LOCAL_TIERS_KEY,
+    readLocal<TierRow[]>(LOCAL_TIERS_KEY, []).filter((t) => t.list_id !== listId),
+  );
+  writeLocal(
+    LOCAL_ITEMS_KEY,
+    readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.list_id !== listId),
+  );
 }
 
 export async function upsertTier(tier: TierRow, isCloud: boolean): Promise<TierRow> {
@@ -255,7 +307,10 @@ export async function upsertTier(tier: TierRow, isCloud: boolean): Promise<TierR
 
   const all = readLocal<TierRow[]>(LOCAL_TIERS_KEY, []);
   const exists = all.some((t) => t.id === tier.id);
-  writeLocal(LOCAL_TIERS_KEY, exists ? all.map((t) => (t.id === tier.id ? tier : t)) : [...all, tier]);
+  writeLocal(
+    LOCAL_TIERS_KEY,
+    exists ? all.map((t) => (t.id === tier.id ? tier : t)) : [...all, tier],
+  );
   return tier;
 }
 
@@ -267,7 +322,10 @@ export async function deleteTierRow(tierId: string, isCloud: boolean): Promise<v
     return;
   }
 
-  writeLocal(LOCAL_TIERS_KEY, readLocal<TierRow[]>(LOCAL_TIERS_KEY, []).filter((t) => t.id !== tierId));
+  writeLocal(
+    LOCAL_TIERS_KEY,
+    readLocal<TierRow[]>(LOCAL_TIERS_KEY, []).filter((t) => t.id !== tierId),
+  );
   writeLocal(
     LOCAL_ITEMS_KEY,
     readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).map((i) =>
@@ -285,7 +343,7 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
       id: item.id,
       list_id: item.list_id,
       tier_id: item.tier_id,
-      mal_id: item.mal_id,
+      anilist_id: item.anilist_id,
       title: item.title,
       cover_url: item.cover_url,
       user_score: item.user_score,
@@ -294,7 +352,9 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
       total_episodes: item.total_episodes,
       position: item.position,
     }));
-    const { error } = await supabase.from('tier_items').upsert(payload, { onConflict: 'list_id,mal_id' });
+    const { error } = await supabase
+      .from('tier_items')
+      .upsert(payload, { onConflict: 'list_id,anilist_id' });
     if (error) console.error('Failed to persist item order:', error);
     return;
   }
@@ -312,12 +372,15 @@ export async function removeItem(itemId: string, isCloud: boolean): Promise<void
     return;
   }
 
-  writeLocal(LOCAL_ITEMS_KEY, readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.id !== itemId));
+  writeLocal(
+    LOCAL_ITEMS_KEY,
+    readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.id !== itemId),
+  );
 }
 
 export async function importAnimeEntries(
   listId: string,
-  entries: MalAnimeEntry[],
+  entries: AniListAnimeEntry[],
   tiers: TierRow[],
   mode: ListMode,
   isCloud: boolean,
@@ -325,8 +388,8 @@ export async function importAnimeEntries(
   const newItems: TierItem[] = entries.map((entry, idx) => ({
     id: generateLocalId(),
     list_id: listId,
-    tier_id: mode === 'mal_score' ? matchTierIdForScore(entry.user_score, tiers) : null,
-    mal_id: entry.mal_id,
+    tier_id: mode === 'anilist_score' ? matchTierIdForScore(entry.user_score, tiers) : null,
+    anilist_id: entry.anilist_id,
     title: entry.title,
     cover_url: entry.cover_url,
     user_score: entry.user_score,
@@ -341,7 +404,7 @@ export async function importAnimeEntries(
     const payload = newItems.map((i) => ({
       list_id: i.list_id,
       tier_id: i.tier_id,
-      mal_id: i.mal_id,
+      anilist_id: i.anilist_id,
       title: i.title,
       cover_url: i.cover_url,
       user_score: i.user_score,
@@ -353,7 +416,7 @@ export async function importAnimeEntries(
 
     const { data, error } = await supabase
       .from('tier_items')
-      .upsert(payload, { onConflict: 'list_id,mal_id' })
+      .upsert(payload, { onConflict: 'list_id,anilist_id' })
       .select('*')
       .order('position', { ascending: true });
 
@@ -363,14 +426,14 @@ export async function importAnimeEntries(
 
   const all = readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []);
   const otherLists = all.filter((i) => i.list_id !== listId);
-  const existingByMal = new Map<number, TierItem>(
-    all.filter((i) => i.list_id === listId).map((i) => [i.mal_id, i]),
+  const existingByAniList = new Map<number, TierItem>(
+    all.filter((i) => i.list_id === listId).map((i) => [i.anilist_id, i]),
   );
 
   for (const item of newItems) {
-    const prev = existingByMal.get(item.mal_id);
+    const prev = existingByAniList.get(item.anilist_id);
     if (prev) {
-      existingByMal.set(item.mal_id, {
+      existingByAniList.set(item.anilist_id, {
         ...prev,
         title: item.title,
         cover_url: item.cover_url,
@@ -378,44 +441,93 @@ export async function importAnimeEntries(
         watch_status: item.watch_status,
         episodes_watched: item.episodes_watched,
         total_episodes: item.total_episodes,
-        tier_id: mode === 'mal_score' ? item.tier_id : prev.tier_id,
+        tier_id: mode === 'anilist_score' ? item.tier_id : prev.tier_id,
       });
     } else {
-      existingByMal.set(item.mal_id, item);
+      existingByAniList.set(item.anilist_id, item);
     }
   }
 
-  const merged = Array.from(existingByMal.values());
+  const merged = Array.from(existingByAniList.values());
   writeLocal(LOCAL_ITEMS_KEY, [...otherLists, ...merged]);
   return merged;
 }
 
-export async function fetchMalAnimeList(options: {
+/**
+ * Fetches an anime list from AniList.
+ * - Public usernames hit `https://graphql.anilist.co` directly from the browser (CORS-friendly!).
+ * - `useMe: true` uses the `anilist-auth` Supabase Edge Function to include private entries.
+ */
+export async function fetchAniListAnimeList(options: {
   username?: string;
   useMe?: boolean;
   status?: string;
-}): Promise<MalAnimeEntry[]> {
-  if (!isSupabaseConfigured) {
-    throw new Error(
-      'Supabase Edge Function `mal-proxy` is not configured yet. Add your VITE_SUPABASE_URL & VITE_SUPABASE_ANON_KEY (or use the Sample Anime Pack to preview).',
-    );
+}): Promise<AniListAnimeEntry[]> {
+  if (options.useMe) {
+    if (!isSupabaseConfigured) {
+      throw new Error('Configure Supabase and sign in with AniList to import your private list.');
+    }
+    const supabase = getSupabase()!;
+    const { data, error } = await supabase.functions.invoke('anilist-auth', {
+      body: {
+        action: 'my_list',
+        status: options.status ?? 'all',
+      },
+    });
+    if (error || data?.error) {
+      throw new Error(data?.error ?? error?.message ?? 'Failed to fetch your AniList.');
+    }
+    return (data?.items ?? []) as AniListAnimeEntry[];
   }
 
-  const supabase = getSupabase()!;
-  const { data, error } = await supabase.functions.invoke('mal-proxy', {
-    body: {
-      username: options.username,
-      useMe: options.useMe,
-      status: options.status ?? 'all',
-      limit: 500,
+  const cleanUsername = (options.username ?? '').trim();
+  if (!cleanUsername) {
+    throw new Error('Please enter an AniList username.');
+  }
+
+  const variables: Record<string, unknown> = { userName: cleanUsername };
+  if (options.status && options.status !== 'all') {
+    variables.status = options.status.toUpperCase();
+  }
+
+  const res = await fetch(ANILIST_GRAPHQL_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
     },
+    body: JSON.stringify({ query: PUBLIC_LIST_QUERY, variables }),
   });
 
-  if (error || data?.error) {
-    throw new Error(data?.error ?? error?.message ?? 'Failed to fetch list from MyAnimeList.');
+  const payload = await res.json();
+  if (!res.ok || payload.errors) {
+    const msg = payload.errors?.[0]?.message ?? `AniList API error (${res.status})`;
+    if (msg.toLowerCase().includes('not found')) {
+      throw new Error(`AniList user "${cleanUsername}" was not found.`);
+    }
+    throw new Error(msg);
   }
 
-  return (data?.items ?? []) as MalAnimeEntry[];
+  const seen = new Set<number>();
+  const entries: AniListAnimeEntry[] = [];
+  for (const list of payload.data?.MediaListCollection?.lists ?? []) {
+    for (const entry of list.entries ?? []) {
+      const media = entry.media;
+      if (!media || seen.has(media.id)) continue;
+      seen.add(media.id);
+      entries.push({
+        anilist_id: media.id,
+        title: media.title?.english || media.title?.romaji || media.title?.native || 'Untitled',
+        cover_url: media.coverImage?.large || media.coverImage?.medium || null,
+        user_score: Math.round(Number(entry.score ?? 0)),
+        watch_status: String(entry.status ?? 'UNKNOWN').toLowerCase(),
+        episodes_watched: Number(entry.progress ?? 0),
+        total_episodes: Number(media.episodes ?? 0),
+      });
+    }
+  }
+
+  return entries;
 }
 
 export async function fetchCollaborators(listId: string): Promise<Collaborator[]> {

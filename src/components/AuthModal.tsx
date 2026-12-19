@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { X, Link2, Sparkles, AlertCircle } from 'lucide-react';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
-import { isMalOAuthConfigured, startMalOAuth } from '../lib/malAuth';
+import { isAniListOAuthConfigured, startAniListOAuth } from '../lib/anilistAuth';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -11,7 +11,7 @@ interface AuthModalProps {
 
 export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalProps) {
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<'google' | 'mal' | null>(null);
+  const [loading, setLoading] = useState<'google' | 'anilist' | null>(null);
 
   if (!isOpen) return null;
 
@@ -38,21 +38,21 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
     }
   };
 
-  const handleMalLogin = () => {
+  const handleAniListLogin = () => {
     setError(null);
     if (!isSupabaseConfigured) {
-      setError('Configure Supabase env vars and deploy the `mal-auth` Edge Function first.');
+      setError('Configure Supabase env vars and deploy the `anilist-auth` Edge Function first.');
       return;
     }
-    if (!isMalOAuthConfigured) {
-      setError('Add VITE_MAL_CLIENT_ID to your environment to enable MyAnimeList login.');
+    if (!isAniListOAuthConfigured) {
+      setError('Add VITE_ANILIST_CLIENT_ID to your environment to enable AniList login.');
       return;
     }
-    setLoading('mal');
+    setLoading('anilist');
     try {
-      startMalOAuth(linkModeOnly ? 'link' : 'login');
+      startAniListOAuth(linkModeOnly ? 'link' : 'login');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'MyAnimeList login failed.');
+      setError(err instanceof Error ? err.message : 'AniList login failed.');
       setLoading(null);
     }
   };
@@ -74,11 +74,11 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
             {linkModeOnly ? 'Link Account' : 'Sync & Collaborate'}
           </div>
           <h2 className="text-xl font-bold text-white">
-            {linkModeOnly ? 'Link your MyAnimeList account' : 'Sign in to SilverList'}
+            {linkModeOnly ? 'Link your AniList account' : 'Sign in to SilverList'}
           </h2>
           <p className="mt-1 text-sm text-zinc-400">
             {linkModeOnly
-              ? 'Connect MAL to one-click import your personal list, including private entries.'
+              ? 'Connect AniList to one-click import your personal list, including private entries.'
               : 'Save lists in the cloud, sync across devices, and invite friends. Or edit directly with any shareable link.'}
           </p>
         </div>
@@ -129,18 +129,18 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
           )}
 
           <button
-            onClick={handleMalLogin}
+            onClick={handleAniListLogin}
             disabled={loading !== null}
-            className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#2e51a2] bg-[#2e51a2] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#3760bf] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#152232] disabled:opacity-60"
           >
-            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-white text-[10px] font-black text-[#2e51a2]">
-              MAL
+            <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#02a9ff] text-[10px] font-black text-white">
+              AL
             </span>
-            {loading === 'mal'
-              ? 'Redirecting to MyAnimeList...'
+            {loading === 'anilist'
+              ? 'Redirecting to AniList...'
               : linkModeOnly
-                ? 'Connect MyAnimeList'
-                : 'Continue with MyAnimeList'}
+                ? 'Connect AniList'
+                : 'Continue with AniList'}
           </button>
         </div>
 

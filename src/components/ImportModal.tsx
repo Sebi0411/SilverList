@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { X, Download, Sparkles, User, Loader2 } from 'lucide-react';
-import type { ListMode, MalAnimeEntry, UserProfile } from '../types';
+import type { AniListAnimeEntry, ListMode, UserProfile } from '../types';
 import { SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
-import { fetchMalAnimeList } from '../lib/storage';
+import { fetchAniListAnimeList } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
 
 interface ImportModalProps {
@@ -11,8 +11,8 @@ interface ImportModalProps {
   mode: ListMode;
   profile: UserProfile | null;
   defaultUsername?: string | null;
-  onImport: (entries: MalAnimeEntry[], sourceUsername: string | null) => Promise<void>;
-  onOpenLinkMal: () => void;
+  onImport: (entries: AniListAnimeEntry[], sourceUsername: string | null) => Promise<void>;
+  onOpenLinkAniList: () => void;
 }
 
 export function ImportModal({
@@ -22,9 +22,9 @@ export function ImportModal({
   profile,
   defaultUsername,
   onImport,
-  onOpenLinkMal,
+  onOpenLinkAniList,
 }: ImportModalProps) {
-  const [username, setUsername] = useState(defaultUsername ?? profile?.mal_username ?? '');
+  const [username, setUsername] = useState(defaultUsername ?? profile?.anilist_username ?? '');
   const [status, setStatus] = useState<string>('completed');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,15 +37,15 @@ export function ImportModal({
     setLoading(true);
     setError(null);
     try {
-      const entries = await fetchMalAnimeList({ username: username.trim(), status });
+      const entries = await fetchAniListAnimeList({ username: username.trim(), status });
       if (entries.length === 0) {
-        setError('No anime entries found for that username and filter.');
+        setError('No anime entries found for that AniList username and filter.');
         return;
       }
       await onImport(entries, username.trim());
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import from MyAnimeList.');
+      setError(err instanceof Error ? err.message : 'Failed to import from AniList.');
     } finally {
       setLoading(false);
     }
@@ -55,15 +55,15 @@ export function ImportModal({
     setLoading(true);
     setError(null);
     try {
-      const entries = await fetchMalAnimeList({ useMe: true, status });
+      const entries = await fetchAniListAnimeList({ useMe: true, status });
       if (entries.length === 0) {
-        setError('No anime entries found on your linked MAL account for this filter.');
+        setError('No anime entries found on your linked AniList account for this filter.');
         return;
       }
-      await onImport(entries, profile?.mal_username ?? '@me');
+      await onImport(entries, profile?.anilist_username ?? 'My AniList');
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import your MAL list.');
+      setError(err instanceof Error ? err.message : 'Failed to import your AniList.');
     } finally {
       setLoading(false);
     }
@@ -91,11 +91,11 @@ export function ImportModal({
         </button>
 
         <div className="mb-5">
-          <h2 className="text-xl font-bold text-white">Import from MyAnimeList</h2>
+          <h2 className="text-xl font-bold text-white">Import from AniList</h2>
           <p className="mt-1 text-sm text-zinc-400">
-            {mode === 'mal_score'
-              ? 'Entries will be automatically arranged into tiers using the profile scores (1–10).'
-              : 'Entries will be added to your Unranked pool so you can drag them into custom tiers.'}
+            {mode === 'anilist_score'
+              ? 'Entries are automatically normalized to 1–10 and arranged into score tiers.'
+              : 'Entries are added to your Unranked pool so you can drag them into custom tiers.'}
           </p>
         </div>
 
@@ -107,34 +107,34 @@ export function ImportModal({
             className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500"
           >
             <option value="completed">Completed</option>
-            <option value="watching">Watching</option>
+            <option value="current">Watching</option>
             <option value="all">All Statuses</option>
-            <option value="on_hold">On Hold</option>
+            <option value="paused">Paused</option>
             <option value="dropped">Dropped</option>
-            <option value="plan_to_watch">Plan to Watch</option>
+            <option value="planning">Planning</option>
           </select>
         </div>
 
-        {/* One-click @me import if MAL account is linked */}
-        {profile?.mal_username && (
+        {/* One-click import if AniList account is linked */}
+        {profile?.anilist_username && (
           <button
             onClick={handleFetchMyAccount}
             disabled={loading}
-            className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#2e51a2] bg-[#2e51a2] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#3760bf] disabled:opacity-60"
+            className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#152232] disabled:opacity-60"
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <User className="h-4 w-4" />}
-            Import My List ({profile.mal_username})
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <User className="h-4 w-4 text-[#02a9ff]" />}
+            Import My AniList ({profile.anilist_username})
           </button>
         )}
 
         <form onSubmit={handleFetchPublic} className="space-y-3">
           <div>
             <label className="mb-1.5 block text-xs font-medium text-zinc-400">
-              Public MAL Username
+              Public AniList Username
             </label>
             <input
               type="text"
-              placeholder="e.g. Xinil"
+              placeholder="e.g. Josh"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
               className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-indigo-500"
@@ -150,6 +150,10 @@ export function ImportModal({
             Import Anime List
           </button>
         </form>
+
+        <p className="mt-2.5 text-[11px] text-zinc-500">
+          Public AniList imports work directly in the browser—even in Demo Mode.
+        </p>
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -168,16 +172,16 @@ export function ImportModal({
             Load Sample Anime Pack (12 popular titles)
           </button>
 
-          {isSupabaseConfigured && !profile?.mal_username && (
+          {isSupabaseConfigured && !profile?.anilist_username && (
             <button
               type="button"
               onClick={() => {
                 onClose();
-                onOpenLinkMal();
+                onOpenLinkAniList();
               }}
-              className="text-center text-xs text-indigo-400 hover:text-indigo-300"
+              className="text-center text-xs text-sky-400 hover:text-sky-300"
             >
-              Have a private list? Connect your MyAnimeList account →
+              Have a private list? Connect your AniList account →
             </button>
           )}
         </div>

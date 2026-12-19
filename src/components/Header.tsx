@@ -27,7 +27,7 @@ interface HeaderProps {
   presenceMembers: PresenceMember[];
   onOpenShare: () => void;
   onOpenAuth: () => void;
-  onOpenLinkMal: () => void;
+  onOpenLinkAniList: () => void;
   onSignOut: () => void;
 }
 
@@ -45,7 +45,7 @@ export function Header({
   presenceMembers,
   onOpenShare,
   onOpenAuth,
-  onOpenLinkMal,
+  onOpenLinkAniList,
   onSignOut,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -57,7 +57,7 @@ export function Header({
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
         {/* Brand */}
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 font-black text-white shadow-lg shadow-indigo-500/20">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-sky-500 font-black text-white shadow-lg shadow-indigo-500/20">
             SL
           </div>
           <div>
@@ -76,7 +76,7 @@ export function Header({
               </span>
             </div>
             <p className="hidden text-[11px] text-zinc-500 sm:block">
-              Collaborative MAL Anime Tier Lists
+              Collaborative AniList Anime Tier Lists
             </p>
           </div>
         </div>
@@ -95,9 +95,9 @@ export function Header({
             Manual Tier List
           </button>
           <button
-            onClick={() => onModeChange('mal_score')}
+            onClick={() => onModeChange('anilist_score')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-              activeMode === 'mal_score'
+              activeMode === 'anilist_score'
                 ? 'bg-amber-500 text-zinc-950 shadow'
                 : 'text-zinc-400 hover:text-zinc-100'
             }`}
@@ -162,7 +162,7 @@ export function Header({
                   </div>
                 )}
                 <span className="max-w-[100px] truncate hidden sm:inline">
-                  {profile.display_name ?? profile.mal_username ?? 'Account'}
+                  {profile.display_name ?? profile.anilist_username ?? 'Account'}
                 </span>
               </button>
 
@@ -172,23 +172,23 @@ export function Header({
                     <p className="truncate text-xs font-semibold text-white">
                       {profile.display_name ?? 'Signed in'}
                     </p>
-                    {profile.mal_username && (
-                      <p className="text-[11px] text-indigo-300">MAL: {profile.mal_username}</p>
+                    {profile.anilist_username && (
+                      <p className="text-[11px] text-sky-400">AniList: {profile.anilist_username}</p>
                     )}
                     {profile.email && !profile.email.endsWith('.local') && (
                       <p className="truncate text-[11px] text-zinc-500">{profile.email}</p>
                     )}
                   </div>
-                  {!profile.mal_username && (
+                  {!profile.anilist_username && (
                     <button
                       onClick={() => {
                         setMenuOpen(false);
-                        onOpenLinkMal();
+                        onOpenLinkAniList();
                       }}
                       className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs text-zinc-200 hover:bg-zinc-800"
                     >
-                      <Link2 className="h-3.5 w-3.5 text-indigo-400" />
-                      Connect MyAnimeList
+                      <Link2 className="h-3.5 w-3.5 text-sky-400" />
+                      Connect AniList
                     </button>
                   )}
                   <button
