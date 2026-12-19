@@ -1,0 +1,595 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
+import type {
+  ListMode,
+  MalAnimeEntry,
+  PresenceMember,
+  TierItem,
+  TierList,
+  TierRow,
+  UserProfile,
+} from './types';
+import { Header } from './components/Header';
+import { TierBoard } from './components/TierBoard';
+import { AuthModal } from './components/AuthModal';
+import { ShareModal } from './components/ShareModal';
+import { ImportModal } from './components/ImportModal';
+import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
+import { handleMalOAuthCallbackIfPresent } from './lib/malAuth';
+import {
+  createTierList,
+  deleteTierList,
+  deleteTierRow,
+  fetchFullList,
+  fetchMyLists,
+  importAnimeEntries,
+  removeItem,
+  saveItemsOrder,
+  updateListMeta,
+  upsertTier,
+} from './lib/storage';
+import { generateLocalId, matchTierIdForScore, TIER_COLOR_PRESETS } from './lib/sampleData';
+
+interface ParsedHashRoute {
+  listId: string | null;
+  shareCode: string | null;
+}
+
+function parseHashRoute(): ParsedHashRoute {
+  const hash = window.location.hash; // e.g. #/list/<uuid>?share=<code>
+  const match = hash.match(/^#\/list\/([^?]+)(?:\?(.*))?$/);
+  if (!match) return { listId: null, shareCode: null };
+  const params = new URLSearchParams(match[2] ?? '');
+  return { listId: match[1], shareCode: params.get('share') };
+}
+
+const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
+
+export function App() {
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+
+  const [lists, setLists] = useState<TierList[]>([]);
+  const [activeMode, setActiveMode] = useState<ListMode>('manual');
+  const [activeList, setActiveList] = useState<TierList | null>(null);
+  const [tiers, setTiers] = useState<TierRow[]>([]);
+  const [items, setItems] = useState<TierItem[]>([]);
+  const [loadingList, setLoadingList] = useState(true);
+
+  const [shareCodeInUrl, setShareCodeInUrl] = useState<string | null>(null);
+  const [presenceMembers, setPresenceMembers] = useState<PresenceMember[]>([]);
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [linkMalOnly, setLinkMalOnly] = useState(false);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+
+  const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
+  const guestColorRef = useRef<string>(
+    PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
+  );
+
+  const showToast = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
+    setToast({ text, type });
+    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3200);
+  }, []);
+
+  const isCloud = useMemo(
+    () => Boolean(isSupabaseConfigured && (profile || shareCodeInUrl)),
+    [profile, shareCodeInUrl],
+  );
+
+  const isOwner = useMemo(() => {
+    if (!activeList) return false;
+    if (!isCloud) return true;
+    return Boolean(profile && activeList.owner_id === profile.id);
+  }, [activeList, isCloud, profile]);
+
+  const isGuestShareSession = useMemo(
+    () => Boolean(shareCodeInUrl && activeList && activeList.owner_id !== profile?.id),
+    [shareCodeInUrl, activeList, profile],
+  );
+
+  const readOnly = useMemo(() => {
+    if (!isCloud || !activeList) return false;
+    if (profile && activeList.owner_id === profile.id) return false;
+    if (shareCodeInUrl && activeList.share_code === shareCodeInUrl) return false;
+    if (profile) return false; // RLS enforces editor vs viewer on server
+    return activeList.is_public;
+  }, [isCloud, activeList, profile, shareCodeInUrl]);
+
+  // Load user profile from Supabase
+  const loadProfile = useCallback(async (userId: string, email?: string | null) => {
+    const supabase = getSupabase();
+    if (!supabase) return;
+    const { data } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (data) {
+      setProfile({ ...(data as UserProfile), email });
+    } else {
+      setProfile({
+        id: userId,
+        display_name: email?.split('@')[0] ?? 'User',
+        avatar_url: null,
+        mal_id: null,
+        mal_username: null,
+        email,
+      });
+    }
+  }, []);
+
+  // 1. Initialize Auth & handle MAL OAuth callback
+  useEffect(() => {
+    let mounted = true;
+    const init = async () => {
+      if (!isSupabaseConfigured) {
+        if (mounted) setAuthReady(true);
+        return;
+      }
+
+      const callbackResult = await handleMalOAuthCallbackIfPresent();
+      if (callbackResult.handled && mounted) {
+        if (callbackResult.error) {
+          showToast(callbackResult.error, 'err');
+        } else if (callbackResult.linked) {
+          showToast(`Linked MyAnimeList account: ${callbackResult.malUsername}`);
+        } else {
+          showToast(`Signed in as ${callbackResult.malUsername} via MyAnimeList!`);
+        }
+      }
+
+      const supabase = getSupabase();
+      if (supabase) {
+        const { data } = await supabase.auth.getSession();
+        if (data.session?.user && mounted) {
+          await loadProfile(data.session.user.id, data.session.user.email);
+        }
+
+        supabase.auth.onAuthStateChange((_event, session) => {
+          if (!mounted) return;
+          if (session?.user) {
+            loadProfile(session.user.id, session.user.email);
+          } else {
+            setProfile(null);
+          }
+        });
+      }
+
+      if (mounted) setAuthReady(true);
+    };
+
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, [loadProfile, showToast]);
+
+  // 2. Load a specific list into state
+  const openList = useCallback(
+    async (listId: string, shareCode: string | null = null) => {
+      setLoadingList(true);
+      try {
+        const full = await fetchFullList(listId, shareCode);
+        if (!full) {
+          showToast('List not found or you do not have access.', 'err');
+          setActiveList(null);
+          setTiers([]);
+          setItems([]);
+          return;
+        }
+        setActiveList(full.list);
+        setActiveMode(full.list.mode);
+        setTiers(full.tiers);
+        setItems(full.items);
+      } finally {
+        setLoadingList(false);
+      }
+    },
+    [showToast],
+  );
+
+  // 3. Load lists & respond to hash route changes
+  useEffect(() => {
+    if (!authReady) return;
+    let active = true;
+
+    const loadInitial = async () => {
+      setLoadingList(true);
+      const route = parseHashRoute();
+      setShareCodeInUrl(route.shareCode);
+      if (route.shareCode) {
+        setShareCodeHeader(route.shareCode);
+      }
+
+      const myLists = await fetchMyLists(profile?.id ?? null);
+      if (!active) return;
+      setLists(myLists);
+
+      if (route.listId) {
+        await openList(route.listId, route.shareCode);
+      } else if (myLists.length > 0) {
+        const preferred = myLists.find((l) => l.mode === activeMode) ?? myLists[0];
+        await openList(preferred.id, null);
+      } else {
+        setLoadingList(false);
+      }
+    };
+
+    loadInitial();
+
+    const onHashChange = () => {
+      const route = parseHashRoute();
+      setShareCodeInUrl(route.shareCode);
+      if (route.shareCode) setShareCodeHeader(route.shareCode);
+      if (route.listId) {
+        openList(route.listId, route.shareCode);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      active = false;
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [authReady, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 4. Subscribe to Supabase Realtime + Presence for live collaborative editing
+  useEffect(() => {
+    if (!isCloud || !activeList) {
+      setPresenceMembers([]);
+      return;
+    }
+
+    const supabase = getSupabase();
+    if (!supabase) return;
+
+    const channel = supabase.channel(`silverlist:${activeList.id}`, {
+      config: { presence: { key: clientIdRef.current } },
+    });
+
+    channel
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tier_items', filter: `list_id=eq.${activeList.id}` },
+        async () => {
+          const { data } = await supabase
+            .from('tier_items')
+            .select('*')
+            .eq('list_id', activeList.id)
+            .order('position', { ascending: true });
+          if (data) setItems(data as TierItem[]);
+        },
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tiers', filter: `list_id=eq.${activeList.id}` },
+        async () => {
+          const { data } = await supabase
+            .from('tiers')
+            .select('*')
+            .eq('list_id', activeList.id)
+            .order('position', { ascending: true });
+          if (data) setTiers(data as TierRow[]);
+        },
+      )
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState<PresenceMember>();
+        const members = Object.values(state).flat();
+        setPresenceMembers(members);
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({
+            clientId: clientIdRef.current,
+            name: profile?.display_name ?? profile?.mal_username ?? 'Guest',
+            avatarUrl: profile?.avatar_url ?? null,
+            isGuest: !profile,
+            color: guestColorRef.current,
+          });
+        }
+      });
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [isCloud, activeList?.id, profile]);
+
+  const handleModeChange = async (mode: ListMode) => {
+    setActiveMode(mode);
+    const matching = lists.find((l) => l.mode === mode);
+    if (matching) {
+      window.location.hash = `#/list/${matching.id}`;
+      await openList(matching.id, null);
+    } else {
+      await handleCreateList(mode);
+    }
+  };
+
+  const handleSelectList = async (listId: string) => {
+    window.location.hash = `#/list/${listId}`;
+    await openList(listId, null);
+  };
+
+  const handleCreateList = async (mode: ListMode) => {
+    const defaultTitle =
+      mode === 'mal_score' ? 'MAL Score Ranking' : 'New Anime Tier List';
+    const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
+    setLists((prev) => [full.list, ...prev]);
+    setActiveList(full.list);
+    setActiveMode(mode);
+    setTiers(full.tiers);
+    setItems([]);
+    window.location.hash = `#/list/${full.list.id}`;
+    showToast(`Created "${full.list.title}"`);
+  };
+
+  const handleDeleteList = async (listId: string) => {
+    if (!confirm('Delete this tier list permanently?')) return;
+    await deleteTierList(listId, isCloud);
+    const remaining = lists.filter((l) => l.id !== listId);
+    setLists(remaining);
+    if (remaining.length > 0) {
+      await openList(remaining[0].id, null);
+      window.location.hash = `#/list/${remaining[0].id}`;
+    } else {
+      setActiveList(null);
+      setTiers([]);
+      setItems([]);
+      window.location.hash = '';
+    }
+    showToast('List deleted');
+  };
+
+  const handleItemsChange = (nextItems: TierItem[]) => {
+    setItems(nextItems);
+    saveItemsOrder(nextItems, isCloud);
+  };
+
+  const handleDeleteItem = async (itemId: string) => {
+    setItems((prev) => prev.filter((i) => i.id !== itemId));
+    await removeItem(itemId, isCloud);
+  };
+
+  const handleAddTier = async () => {
+    if (!activeList) return;
+    const newTier: TierRow = {
+      id: generateLocalId(),
+      list_id: activeList.id,
+      label: 'New',
+      color: TIER_COLOR_PRESETS[tiers.length % TIER_COLOR_PRESETS.length],
+      position: tiers.length,
+      score_min: null,
+      score_max: null,
+    };
+    setTiers((prev) => [...prev, newTier]);
+    const saved = await upsertTier(newTier, isCloud);
+    setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
+  };
+
+  const handleUpdateTier = async (updated: TierRow) => {
+    setTiers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    await upsertTier(updated, isCloud);
+  };
+
+  const handleDeleteTier = async (tierId: string) => {
+    if (!confirm('Remove this tier? Anime inside will move to the Unranked pool.')) return;
+    setTiers((prev) => prev.filter((t) => t.id !== tierId));
+    setItems((prev) => prev.map((i) => (i.tier_id === tierId ? { ...i, tier_id: null } : i)));
+    await deleteTierRow(tierId, isCloud);
+  };
+
+  const handleReorderTier = async (tierId: string, direction: 'up' | 'down') => {
+    const idx = tiers.findIndex((t) => t.id === tierId);
+    const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx === -1 || swapIdx < 0 || swapIdx >= tiers.length) return;
+
+    const next = [...tiers];
+    [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
+    const normalized = next.map((t, i) => ({ ...t, position: i }));
+    setTiers(normalized);
+    await Promise.all([
+      upsertTier(normalized[idx], isCloud),
+      upsertTier(normalized[swapIdx], isCloud),
+    ]);
+  };
+
+  const handleAutoArrangeByScore = () => {
+    const rearranged = items.map((item, idx) => ({
+      ...item,
+      tier_id: matchTierIdForScore(item.user_score, tiers),
+      position: idx,
+    }));
+    setItems(rearranged);
+    saveItemsOrder(rearranged, isCloud);
+    showToast('Re-arranged anime by MAL profile scores!');
+  };
+
+  const handleImport = async (entries: MalAnimeEntry[], sourceUsername: string | null) => {
+    if (!activeList) return;
+    const saved = await importAnimeEntries(
+      activeList.id,
+      entries,
+      tiers,
+      activeList.mode,
+      isCloud,
+    );
+    setItems(saved);
+    if (sourceUsername) {
+      await updateListMeta(activeList.id, { mal_username: sourceUsername }, isCloud);
+      setActiveList((prev) => (prev ? { ...prev, mal_username: sourceUsername } : prev));
+    }
+    showToast(`Imported ${entries.length} anime from ${sourceUsername ?? 'MyAnimeList'}!`);
+  };
+
+  const handleTitleChange = (title: string) => {
+    if (!activeList) return;
+    setActiveList({ ...activeList, title });
+    setLists((prev) => prev.map((l) => (l.id === activeList.id ? { ...l, title } : l)));
+  };
+
+  const handleTitleBlur = async () => {
+    if (!activeList) return;
+    await updateListMeta(activeList.id, { title: activeList.title }, isCloud);
+  };
+
+  const handleSignOut = async () => {
+    const supabase = getSupabase();
+    if (supabase) await supabase.auth.signOut();
+    setProfile(null);
+    showToast('Signed out');
+  };
+
+  return (
+    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+      <Header
+        activeMode={activeMode}
+        onModeChange={handleModeChange}
+        lists={lists}
+        activeList={activeList}
+        onSelectList={handleSelectList}
+        onCreateList={handleCreateList}
+        onDeleteList={handleDeleteList}
+        profile={profile}
+        isCloud={isCloud}
+        isGuestShareSession={isGuestShareSession}
+        presenceMembers={presenceMembers}
+        onOpenShare={() => setShareModalOpen(true)}
+        onOpenAuth={() => {
+          setLinkMalOnly(false);
+          setAuthModalOpen(true);
+        }}
+        onOpenLinkMal={() => {
+          setLinkMalOnly(true);
+          setAuthModalOpen(true);
+        }}
+        onSignOut={handleSignOut}
+      />
+
+      <main className="mx-auto max-w-7xl px-4 py-6">
+        {loadingList ? (
+          <div className="flex flex-col items-center justify-center py-24 text-zinc-400">
+            <Loader2 className="mb-3 h-7 w-7 animate-spin text-indigo-400" />
+            <p className="text-sm">Loading tier list...</p>
+          </div>
+        ) : activeList ? (
+          <div className="space-y-4">
+            {/* List Title & Meta */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex-1 min-w-[220px]">
+                <input
+                  value={activeList.title}
+                  onChange={(e) => handleTitleChange(e.target.value)}
+                  onBlur={handleTitleBlur}
+                  disabled={readOnly}
+                  className="w-full max-w-xl bg-transparent text-2xl font-extrabold tracking-tight text-white outline-none focus:rounded-lg focus:bg-zinc-900 focus:px-2 sm:text-3xl"
+                />
+                <p className="mt-1 text-xs text-zinc-500">
+                  {activeList.mode === 'mal_score'
+                    ? 'Auto-Score Tier List • Buckets anime by MAL profile score (1–10).'
+                    : 'Manual Tier List • Drag and drop anime freely across custom tiers.'}
+                  {activeList.mal_username && (
+                    <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-300">
+                      Source: {activeList.mal_username}
+                    </span>
+                  )}
+                </p>
+              </div>
+              {isGuestShareSession && (
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Collaborative Guest Edit Mode
+                </div>
+              )}
+            </div>
+
+            <TierBoard
+              mode={activeList.mode}
+              tiers={tiers}
+              items={items}
+              onItemsChange={handleItemsChange}
+              onDeleteItem={handleDeleteItem}
+              onAddTier={handleAddTier}
+              onUpdateTier={handleUpdateTier}
+              onDeleteTier={handleDeleteTier}
+              onReorderTier={handleReorderTier}
+              onAutoArrangeByScore={handleAutoArrangeByScore}
+              onOpenImport={() => setImportModalOpen(true)}
+              readOnly={readOnly}
+            />
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 py-24 text-center">
+            <h2 className="text-xl font-bold text-white">No tier lists yet</h2>
+            <p className="mt-1 max-w-sm text-sm text-zinc-400">
+              Create your first manual or auto-score anime tier list and import entries from MyAnimeList.
+            </p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button
+                onClick={() => handleCreateList('manual')}
+                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+              >
+                New Manual Tier List
+              </button>
+              <button
+                onClick={() => handleCreateList('mal_score')}
+                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/25"
+              >
+                New Auto-Score Tier List
+              </button>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <AuthModal
+        isOpen={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        linkModeOnly={linkMalOnly}
+      />
+
+      <ShareModal
+        isOpen={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        list={activeList}
+        isOwner={isOwner}
+        isCloud={isCloud}
+        onListUpdated={(patch) =>
+          setActiveList((prev) => (prev ? { ...prev, ...patch } : prev))
+        }
+      />
+
+      <ImportModal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        mode={activeList?.mode ?? activeMode}
+        profile={profile}
+        defaultUsername={activeList?.mal_username}
+        onImport={handleImport}
+        onOpenLinkMal={() => {
+          setLinkMalOnly(true);
+          setAuthModalOpen(true);
+        }}
+      />
+
+      {/* Toast Notification */}
+      {toast && (
+        <div
+          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl ${
+            toast.type === 'ok'
+              ? 'border-emerald-500/40 bg-zinc-900 text-emerald-300'
+              : 'border-rose-500/40 bg-zinc-900 text-rose-300'
+          }`}
+        >
+          {toast.type === 'ok' ? (
+            <CheckCircle2 className="h-4 w-4" />
+          ) : (
+            <AlertTriangle className="h-4 w-4" />
+          )}
+          {toast.text}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;
