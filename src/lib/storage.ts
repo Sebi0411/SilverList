@@ -585,6 +585,117 @@ export async function fetchAniListAnimeList(options: {
   return entries;
 }
 
+export interface AniListMediaDetails {
+  id: number;
+  nativeTitle: string | null;
+  romajiTitle: string | null;
+  bannerImage: string | null;
+  extraLargeCover: string | null;
+  description: string | null;
+  format: string | null;
+  season: string | null;
+  seasonYear: number | null;
+  episodes: number | null;
+  duration: number | null;
+  averageScore: number | null;
+  genres: string[];
+  studio: string | null;
+  status: string | null;
+}
+
+const MEDIA_DETAILS_QUERY = `
+query ($id: Int) {
+  Media(id: $id, type: ANIME) {
+    id
+    title {
+      native
+      romaji
+      english
+    }
+    coverImage {
+      extraLarge
+      large
+    }
+    bannerImage
+    description(asHtml: false)
+    format
+    season
+    seasonYear
+    episodes
+    duration
+    averageScore
+    genres
+    status
+    studios(isMain: true) {
+      nodes {
+        name
+      }
+    }
+  }
+}
+`;
+
+const mediaDetailsCache = new Map<number, AniListMediaDetails>();
+
+function cleanAniListDescription(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  return raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/?[^>]+(>|$)/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#039;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export async function fetchAniListMediaDetails(
+  anilistId: number,
+  signal?: AbortSignal,
+): Promise<AniListMediaDetails | null> {
+  if (!anilistId || anilistId <= 0) return null;
+  const cached = mediaDetailsCache.get(anilistId);
+  if (cached) return cached;
+
+  const res = await fetch(ANILIST_GRAPHQL_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({ query: MEDIA_DETAILS_QUERY, variables: { id: anilistId } }),
+    signal,
+  });
+
+  if (!res.ok) return null;
+  const payload = await res.json();
+  const media = payload.data?.Media;
+  if (!media) return null;
+
+  const details: AniListMediaDetails = {
+    id: media.id,
+    nativeTitle: media.title?.native ?? null,
+    romajiTitle: media.title?.romaji ?? null,
+    bannerImage: media.bannerImage ?? null,
+    extraLargeCover: media.coverImage?.extraLarge ?? media.coverImage?.large ?? null,
+    description: cleanAniListDescription(media.description),
+    format: media.format ?? null,
+    season: media.season ?? null,
+    seasonYear: media.seasonYear ?? null,
+    episodes: media.episodes ?? null,
+    duration: media.duration ?? null,
+    averageScore: media.averageScore ?? null,
+    genres: Array.isArray(media.genres) ? media.genres : [],
+    studio: media.studios?.nodes?.[0]?.name ?? null,
+    status: media.status ?? null,
+  };
+
+  mediaDetailsCache.set(anilistId, details);
+  return details;
+}
+
 export async function fetchCollaborators(listId: string): Promise<Collaborator[]> {
   if (!isSupabaseConfigured) return [];
   const supabase = getSupabase()!;

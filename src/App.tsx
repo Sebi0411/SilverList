@@ -14,6 +14,7 @@ import { TierBoard } from './components/TierBoard';
 import { AuthModal } from './components/AuthModal';
 import { ShareModal } from './components/ShareModal';
 import { ImportModal } from './components/ImportModal';
+import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
@@ -72,6 +73,13 @@ export function App() {
   const [linkAniListOnly, setLinkAniListOnly] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [yatoMode, setYatoMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('silverlist_yato_mode') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
   const lastLocalItemsSaveRef = useRef<number>(0);
@@ -537,6 +545,18 @@ export function App() {
     }
   };
 
+  const handleToggleYatoMode = () => {
+    setYatoMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('silverlist_yato_mode', next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const handleSignOut = async () => {
     const supabase = getSupabase();
     if (supabase) await supabase.auth.signOut();
@@ -545,7 +565,12 @@ export function App() {
   };
 
   return (
-    <div className="silverlist-canvas min-h-screen text-slate-100">
+    <div
+      data-theme={yatoMode ? 'yato' : 'silver'}
+      className="silverlist-canvas min-h-screen text-slate-100"
+    >
+      <AmbientBackdrop yatoMode={yatoMode} />
+
       <Header
         activeMode={activeMode}
         onModeChange={handleModeChange}
@@ -557,6 +582,8 @@ export function App() {
         isCloud={isCloud}
         isGuestShareSession={isGuestShareSession}
         presenceMembers={presenceMembers}
+        yatoMode={yatoMode}
+        onToggleYatoMode={handleToggleYatoMode}
         onOpenShare={() => setShareModalOpen(true)}
         onOpenAuth={() => {
           setLinkAniListOnly(false);
@@ -582,7 +609,7 @@ export function App() {
                 <span
                   aria-hidden="true"
                   style={{ fontFamily: 'var(--font-display)' }}
-                  className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-extrabold tracking-tight sm:text-[26px]"
+                  className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-extrabold tracking-tight sm:text-[28px]"
                 >
                   {activeList.title || 'Untitled Tier List'}
                 </span>
@@ -593,7 +620,7 @@ export function App() {
                   onBlur={handleTitleBlur}
                   disabled={readOnly}
                   style={{ fontFamily: 'var(--font-display)' }}
-                  className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-extrabold tracking-tight text-slate-100 outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-1 focus:ring-sky-300/35 sm:text-[26px]"
+                  className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-extrabold tracking-tight text-slate-100 outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-1 focus:ring-white/25 sm:text-[28px]"
                 />
               </div>
               {!isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
