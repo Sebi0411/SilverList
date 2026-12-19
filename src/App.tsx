@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Loader2, Sparkles, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
   ListMode,
@@ -545,7 +545,7 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100">
+    <div className="silverlist-canvas min-h-screen text-slate-100">
       <Header
         activeMode={activeMode}
         onModeChange={handleModeChange}
@@ -553,7 +553,6 @@ export function App() {
         activeList={activeList}
         onSelectList={handleSelectList}
         onCreateList={handleCreateList}
-        onDeleteList={handleDeleteList}
         profile={profile}
         isCloud={isCloud}
         isGuestShareSession={isGuestShareSession}
@@ -570,36 +569,45 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="mx-auto max-w-7xl px-4 py-6">
+      <main className="relative z-10 mx-auto w-full px-4 py-3.5 sm:px-8 lg:px-12 xl:px-16">
         {loadingList ? (
-          <div className="flex flex-col items-center justify-center py-24 text-zinc-400">
-            <Loader2 className="mb-3 h-7 w-7 animate-spin text-indigo-400" />
+          <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+            <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
             <p className="text-sm">Loading tier list...</p>
           </div>
         ) : activeList ? (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex-1 min-w-[220px]">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="inline-grid max-w-full items-center">
+                <span
+                  aria-hidden="true"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                  className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-extrabold tracking-tight sm:text-[26px]"
+                >
+                  {activeList.title || 'Untitled Tier List'}
+                </span>
                 <input
+                  size={1}
                   value={activeList.title}
                   onChange={(e) => handleTitleChange(e.target.value)}
                   onBlur={handleTitleBlur}
                   disabled={readOnly}
-                  className="w-full max-w-xl bg-transparent text-2xl font-extrabold tracking-tight text-white outline-none focus:rounded-lg focus:bg-zinc-900 focus:px-2 sm:text-3xl"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                  className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-extrabold tracking-tight text-slate-100 outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-1 focus:ring-sky-300/35 sm:text-[26px]"
                 />
-                <p className="mt-1 text-xs text-zinc-500">
-                  {activeList.mode === 'anilist_score'
-                    ? 'Auto-Score Tier List • Buckets anime by AniList score (normalized to 1–10).'
-                    : 'Manual Tier List • Drag and drop anime freely across custom tiers.'}
-                  {activeList.anilist_username && (
-                    <span className="ml-2 rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-300">
-                      Source: {activeList.anilist_username}
-                    </span>
-                  )}
-                </p>
               </div>
+              {!isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
+                <button
+                  onClick={() => handleDeleteList(activeList.id)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400"
+                  title="Delete current list"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              )}
               {isGuestShareSession && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/40 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
                   <Sparkles className="h-3.5 w-3.5" />
                   Collaborative Guest Edit Mode
                 </div>
@@ -622,13 +630,16 @@ export function App() {
             />
           </div>
         ) : (
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 py-24 text-center">
-            <h2 className="text-xl font-bold text-white">
+          <div className="silver-top-hairline flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#0b0e16]/70 py-24 text-center backdrop-blur-md">
+            <h2
+              style={{ fontFamily: 'var(--font-display)' }}
+              className="text-xl font-bold text-slate-100"
+            >
               {activeMode === 'anilist_score'
                 ? 'No auto-score tier lists yet'
                 : 'No manual tier lists yet'}
             </h2>
-            <p className="mt-1 max-w-sm text-sm text-zinc-400">
+            <p className="mt-1 max-w-sm text-sm text-slate-400">
               {activeMode === 'anilist_score'
                 ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
                 : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
@@ -637,14 +648,14 @@ export function App() {
               {activeMode === 'manual' ? (
                 <button
                   onClick={() => handleCreateList('manual')}
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+                  className="btn-silver rounded-xl px-4 py-2 text-sm font-semibold transition"
                 >
                   New Manual Tier List
                 </button>
               ) : (
                 <button
                   onClick={() => handleCreateList('anilist_score')}
-                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/25"
+                  className="rounded-xl border border-amber-300/35 bg-amber-400/15 px-4 py-2 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/25"
                 >
                   New Auto-Score Tier List
                 </button>
@@ -686,10 +697,10 @@ export function App() {
 
       {toast && (
         <div
-          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl ${
+          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl shadow-black/70 backdrop-blur-xl ${
             toast.type === 'ok'
-              ? 'border-emerald-500/40 bg-zinc-900 text-emerald-300'
-              : 'border-rose-500/40 bg-zinc-900 text-rose-300'
+              ? 'border-emerald-400/30 bg-[#0e121b]/95 text-emerald-300'
+              : 'border-rose-400/30 bg-[#0e121b]/95 text-rose-300'
           }`}
         >
           {toast.type === 'ok' ? (
