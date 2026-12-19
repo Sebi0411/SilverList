@@ -45,7 +45,13 @@ export function ImportModal({
       await onImport(entries, username.trim());
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import from AniList.');
+      const message =
+        err instanceof Error
+          ? err.message
+          : typeof err === 'object' && err !== null && 'message' in err
+            ? String((err as { message: unknown }).message)
+            : 'Failed to import from AniList.';
+      setError(message);
     } finally {
       setLoading(false);
     }

@@ -401,27 +401,73 @@ export async function importAnimeEntries(
 
   if (isCloud && isSupabaseConfigured) {
     const supabase = getSupabase()!;
-    const payload = newItems.map((i) => ({
-      list_id: i.list_id,
-      tier_id: i.tier_id,
-      anilist_id: i.anilist_id,
-      title: i.title,
-      cover_url: i.cover_url,
-      user_score: i.user_score,
-      watch_status: i.watch_status,
-      episodes_watched: i.episodes_watched,
-      total_episodes: i.total_episodes,
-      position: i.position,
-    }));
 
-    const { data, error } = await supabase
+    // Load existing items first so we preserve manual tier placements and return the FULL merged list
+    const { data: existingRows, error: existingErr } = await supabase
       .from('tier_items')
-      .upsert(payload, { onConflict: 'list_id,anilist_id' })
       .select('*')
-      .order('position', { ascending: true });
+      .eq('list_id', listId);
+    if (existingErr) throw existingErr;
 
-    if (error) throw error;
-    return (data ?? []) as TierItem[];
+    const existingByAniList = new Map<number, TierItem>(
+      ((existingRows ?? []) as TierItem[]).map((i) => [i.anilist_id, i]),
+    );
+
+    const existingPayload: Array<Record<string, unknown>> = [];
+    const newPayload: Array<Record<string, unknown>> = [];
+
+    for (const i of newItems) {
+      const prev = existingByAniList.get(i.anilist_id);
+      if (prev) {
+        existingPayload.push({
+          id: prev.id,
+          list_id: i.list_id,
+          tier_id: mode === 'anilist_score' ? i.tier_id : prev.tier_id,
+          anilist_id: i.anilist_id,
+          title: i.title,
+          cover_url: i.cover_url,
+          user_score: i.user_score,
+          watch_status: i.watch_status,
+          episodes_watched: i.episodes_watched,
+          total_episodes: i.total_episodes,
+          position: mode === 'anilist_score' ? i.position : prev.position,
+        });
+      } else {
+        newPayload.push({
+          list_id: i.list_id,
+          tier_id: i.tier_id,
+          anilist_id: i.anilist_id,
+          title: i.title,
+          cover_url: i.cover_url,
+          user_score: i.user_score,
+          watch_status: i.watch_status,
+          episodes_watched: i.episodes_watched,
+          total_episodes: i.total_episodes,
+          position: existingByAniList.size + newPayload.length,
+        });
+      }
+    }
+
+    if (existingPayload.length > 0) {
+      const { error: upsertErr } = await supabase
+        .from('tier_items')
+        .upsert(existingPayload, { onConflict: 'id' });
+      if (upsertErr) throw upsertErr;
+    }
+
+    if (newPayload.length > 0) {
+      const { error: insertErr } = await supabase.from('tier_items').insert(newPayload);
+      if (insertErr) throw insertErr;
+    }
+
+    const { data: allRows, error: allErr } = await supabase
+      .from('tier_items')
+      .select('*')
+      .eq('list_id', listId)
+      .order('position', { ascending: true });
+    if (allErr) throw allErr;
+
+    return (allRows ?? []) as TierItem[];
   }
 
   const all = readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []);
@@ -528,7 +574,7 @@ export async function fetchAniListAnimeList(options: {
         anilist_id: media.id,
         title: media.title?.english || media.title?.romaji || media.title?.native || 'Untitled',
         cover_url: media.coverImage?.large || media.coverImage?.medium || null,
-        user_score: Math.round(Number(entry.score ?? 0)),
+        user_score: Math.floor(Number(entry.score ?? 0)),
         watch_status: String(entry.status ?? 'UNKNOWN').toLowerCase(),
         episodes_watched: Number(entry.progress ?? 0),
         total_episodes: Number(media.episodes ?? 0),

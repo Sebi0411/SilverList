@@ -66,6 +66,7 @@ export function App() {
   const [importModalOpen, setImportModalOpen] = useState(false);
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
+  const lastLocalItemsSaveRef = useRef<number>(0);
   const guestColorRef = useRef<string>(
     PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
   );
@@ -286,6 +287,8 @@ export function App() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tier_items', filter: `list_id=eq.${activeList.id}` },
         async () => {
+          // Ignore the brief echo from our own optimistic save to prevent card blinking
+          if (Date.now() - lastLocalItemsSaveRef.current < 1500) return;
           const { data } = await supabase
             .from('tier_items')
             .select('*')
@@ -334,7 +337,10 @@ export function App() {
       window.location.hash = `#/list/${matching.id}`;
       await openList(matching.id, null);
     } else {
-      await handleCreateList(mode);
+      setActiveList(null);
+      setTiers([]);
+      setItems([]);
+      window.location.hash = '';
     }
   };
 
@@ -372,9 +378,10 @@ export function App() {
     await deleteTierList(listId, isCloud);
     const remaining = lists.filter((l) => l.id !== listId);
     setLists(remaining);
-    if (remaining.length > 0) {
-      await openList(remaining[0].id, null);
-      window.location.hash = `#/list/${remaining[0].id}`;
+    const sameModeRemaining = remaining.filter((l) => l.mode === activeMode);
+    if (sameModeRemaining.length > 0) {
+      await openList(sameModeRemaining[0].id, null);
+      window.location.hash = `#/list/${sameModeRemaining[0].id}`;
     } else {
       setActiveList(null);
       setTiers([]);
@@ -385,6 +392,7 @@ export function App() {
   };
 
   const handleItemsChange = (nextItems: TierItem[]) => {
+    lastLocalItemsSaveRef.current = Date.now();
     setItems(nextItems);
     saveItemsOrder(nextItems, isCloud);
   };
@@ -438,6 +446,7 @@ export function App() {
   };
 
   const handleAutoArrangeByScore = () => {
+    lastLocalItemsSaveRef.current = Date.now();
     const rearranged = items.map((item, idx) => ({
       ...item,
       tier_id: matchTierIdForScore(item.user_score, tiers),
@@ -562,23 +571,32 @@ export function App() {
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 bg-zinc-900/30 py-24 text-center">
-            <h2 className="text-xl font-bold text-white">No tier lists yet</h2>
+            <h2 className="text-xl font-bold text-white">
+              {activeMode === 'anilist_score'
+                ? 'No auto-score tier lists yet'
+                : 'No manual tier lists yet'}
+            </h2>
             <p className="mt-1 max-w-sm text-sm text-zinc-400">
-              Create your first manual or auto-score anime tier list and import entries from AniList.
+              {activeMode === 'anilist_score'
+                ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
+                : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
             </p>
             <div className="mt-5 flex flex-wrap justify-center gap-2">
-              <button
-                onClick={() => handleCreateList('manual')}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
-              >
-                New Manual Tier List
-              </button>
-              <button
-                onClick={() => handleCreateList('anilist_score')}
-                className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/25"
-              >
-                New Auto-Score Tier List
-              </button>
+              {activeMode === 'manual' ? (
+                <button
+                  onClick={() => handleCreateList('manual')}
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500"
+                >
+                  New Manual Tier List
+                </button>
+              ) : (
+                <button
+                  onClick={() => handleCreateList('anilist_score')}
+                  className="rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-sm font-semibold text-amber-300 hover:bg-amber-500/25"
+                >
+                  New Auto-Score Tier List
+                </button>
+              )}
             </div>
           </div>
         )}

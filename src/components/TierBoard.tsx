@@ -77,7 +77,7 @@ function AnimeCard({
           alt={item.title}
           className="h-full w-full object-cover select-none"
           draggable={false}
-          loading="lazy"
+          decoding="async"
         />
       ) : (
         <div className="flex h-full w-full items-center justify-center bg-zinc-800 p-1 text-center text-[10px] text-zinc-300">
@@ -533,7 +533,7 @@ export function TierBoard({
           </SortableContext>
         </div>
 
-        <DragOverlay>
+        <DragOverlay dropAnimation={null}>
           {activeItem ? <AnimeCard item={activeItem} overlay /> : null}
         </DragOverlay>
       </DndContext>

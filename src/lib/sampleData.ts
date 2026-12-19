@@ -25,13 +25,13 @@ export function createDefaultManualTiers(listId: string): Omit<TierRow, 'id'>[] 
 
 export function createDefaultScoreTiers(listId: string): Omit<TierRow, 'id'>[] {
   return [
-    { list_id: listId, label: '10 — Masterpiece', color: '#f87171', position: 0, score_min: 10, score_max: 10 },
-    { list_id: listId, label: '9 — Great', color: '#fb923c', position: 1, score_min: 9, score_max: 9 },
-    { list_id: listId, label: '8 — Very Good', color: '#fbbf24', position: 2, score_min: 8, score_max: 8 },
-    { list_id: listId, label: '7 — Good', color: '#4ade80', position: 3, score_min: 7, score_max: 7 },
-    { list_id: listId, label: '6 — Fine', color: '#38bdf8', position: 4, score_min: 6, score_max: 6 },
-    { list_id: listId, label: '5 — Average', color: '#818cf8', position: 5, score_min: 5, score_max: 5 },
-    { list_id: listId, label: '1–4 — Below Avg', color: '#c084fc', position: 6, score_min: 1, score_max: 4 },
+    { list_id: listId, label: 'S', color: '#f87171', position: 0, score_min: 10, score_max: 10 },
+    { list_id: listId, label: 'A', color: '#fb923c', position: 1, score_min: 9, score_max: 9 },
+    { list_id: listId, label: 'B', color: '#facc15', position: 2, score_min: 8, score_max: 8 },
+    { list_id: listId, label: 'C', color: '#4ade80', position: 3, score_min: 7, score_max: 7 },
+    { list_id: listId, label: 'D', color: '#38bdf8', position: 4, score_min: 6, score_max: 6 },
+    { list_id: listId, label: 'E', color: '#818cf8', position: 5, score_min: 5, score_max: 5 },
+    { list_id: listId, label: 'F', color: '#c084fc', position: 6, score_min: 1, score_max: 4 },
   ];
 }
 
