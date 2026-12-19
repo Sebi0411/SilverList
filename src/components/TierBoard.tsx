@@ -4,10 +4,12 @@ import {
   DragOverlay,
   PointerSensor,
   KeyboardSensor,
-  closestCorners,
+  pointerWithin,
+  rectIntersection,
   useSensor,
   useSensors,
   useDroppable,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
@@ -201,6 +203,20 @@ export function TierBoard({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
+  // Prefer the exact container/card under the pointer so empty wide tier rows
+  // never snap to S tier or Unranked (a common issue with closestCorners).
+  const collisionDetection: CollisionDetection = (args) => {
+    const pointerCollisions = pointerWithin(args);
+    if (pointerCollisions.length > 0) {
+      const cardHit = pointerCollisions.find(
+        (c) => c.id !== UNRANKED_ID && !tiers.some((t) => t.id === String(c.id)),
+      );
+      if (cardHit) return [cardHit];
+      return pointerCollisions;
+    }
+    return rectIntersection(args);
+  };
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((item) => {
@@ -364,7 +380,7 @@ export function TierBoard({
       {/* Tier Rows */}
       <DndContext
         sensors={sensors}
-        collisionDetection={closestCorners}
+        collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
       >
