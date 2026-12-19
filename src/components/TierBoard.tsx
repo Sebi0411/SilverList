@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -58,11 +58,13 @@ function AnimeCard({
   overlay = false,
   onDelete,
   readOnly,
+  showScore = true,
 }: {
   item: TierItem;
   overlay?: boolean;
   onDelete?: (id: string) => void;
   readOnly?: boolean;
+  showScore?: boolean;
 }) {
   return (
     <div
@@ -85,8 +87,8 @@ function AnimeCard({
         </div>
       )}
 
-      {/* Score badge */}
-      {item.user_score > 0 && (
+      {/* Score badge (always shown in auto-score mode; hidden by default in manual mode) */}
+      {showScore && item.user_score > 0 && (
         <div className="absolute top-1 left-1 flex items-center gap-0.5 rounded bg-black/80 px-1 py-0.5 text-[10px] font-bold text-amber-400 backdrop-blur-sm">
           <Star className="h-2.5 w-2.5 fill-amber-400" />
           {item.user_score}
@@ -123,10 +125,12 @@ function SortableAnimeCard({
   item,
   onDelete,
   readOnly,
+  showScore,
 }: {
   item: TierItem;
   onDelete: (id: string) => void;
   readOnly?: boolean;
+  showScore: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -147,7 +151,7 @@ function SortableAnimeCard({
       {...listeners}
       className={readOnly ? 'cursor-default' : 'cursor-grab active:cursor-grabbing'}
     >
-      <AnimeCard item={item} onDelete={onDelete} readOnly={readOnly} />
+      <AnimeCard item={item} onDelete={onDelete} readOnly={readOnly} showScore={showScore} />
     </div>
   );
 }
@@ -176,6 +180,38 @@ function DroppableRowContainer({
         <span className="px-2 text-xs text-zinc-500 select-none">{emptyLabel}</span>
       )}
     </div>
+  );
+}
+
+function TierLabelInput({
+  value,
+  onCommit,
+}: {
+  value: string;
+  onCommit: (next: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const commit = () => {
+    const trimmed = draft.trim() || value;
+    setDraft(trimmed);
+    if (trimmed !== value) {
+      onCommit(trimmed);
+    }
+  };
+
+  return (
+    <textarea
+      rows={2}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      className="w-full resize-none bg-transparent text-center text-sm font-extrabold leading-tight text-zinc-950 outline-none placeholder:text-zinc-900/50 focus:rounded focus:bg-black/10 sm:text-base"
+    />
   );
 }
 
@@ -402,11 +438,9 @@ export function TierBoard({
                       {tier.label}
                     </span>
                   ) : (
-                    <textarea
-                      rows={2}
+                    <TierLabelInput
                       value={tier.label}
-                      onChange={(e) => onUpdateTier({ ...tier, label: e.target.value })}
-                      className="w-full resize-none bg-transparent text-center text-sm font-extrabold leading-tight text-zinc-950 outline-none placeholder:text-zinc-900/50 focus:rounded focus:bg-black/10 sm:text-base"
+                      onCommit={(label) => onUpdateTier({ ...tier, label })}
                     />
                   )}
                   <span className="mt-0.5 text-[10px] font-bold text-zinc-950/70">
@@ -433,6 +467,7 @@ export function TierBoard({
                         item={item}
                         onDelete={onDeleteItem}
                         readOnly={readOnly}
+                        showScore={mode === 'anilist_score'}
                       />
                     ))}
                   </DroppableRowContainer>
@@ -527,6 +562,7 @@ export function TierBoard({
                   item={item}
                   onDelete={onDeleteItem}
                   readOnly={readOnly}
+                  showScore={mode === 'anilist_score'}
                 />
               ))}
             </DroppableRowContainer>
@@ -534,7 +570,13 @@ export function TierBoard({
         </div>
 
         <DragOverlay dropAnimation={null}>
-          {activeItem ? <AnimeCard item={activeItem} overlay /> : null}
+          {activeItem ? (
+            <AnimeCard
+              item={activeItem}
+              overlay
+              showScore={mode === 'anilist_score'}
+            />
+          ) : null}
         </DragOverlay>
       </DndContext>
     </div>

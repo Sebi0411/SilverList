@@ -45,6 +45,14 @@ function parseHashRoute(): ParsedHashRoute {
 
 const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
 
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'object' && err !== null && 'message' in err) {
+    return String((err as { message: unknown }).message);
+  }
+  return fallback;
+}
+
 export function App() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
@@ -204,6 +212,7 @@ export function App() {
   const openList = useCallback(
     async (listId: string, shareCode: string | null = null) => {
       setLoadingList(true);
+      setShareCodeHeader(shareCode);
       try {
         const full = await fetchFullList(listId, shareCode);
         if (!full) {
@@ -233,9 +242,7 @@ export function App() {
       setLoadingList(true);
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
-      if (route.shareCode) {
-        setShareCodeHeader(route.shareCode);
-      }
+      setShareCodeHeader(route.shareCode);
 
       const myLists = await fetchMyLists(profile?.id ?? null);
       if (!active) return;
@@ -256,7 +263,7 @@ export function App() {
     const onHashChange = () => {
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
-      if (route.shareCode) setShareCodeHeader(route.shareCode);
+      setShareCodeHeader(route.shareCode);
       if (route.listId) {
         openList(route.listId, route.shareCode);
       }
@@ -375,20 +382,24 @@ export function App() {
 
   const handleDeleteList = async (listId: string) => {
     if (!confirm('Delete this tier list permanently?')) return;
-    await deleteTierList(listId, isCloud);
-    const remaining = lists.filter((l) => l.id !== listId);
-    setLists(remaining);
-    const sameModeRemaining = remaining.filter((l) => l.mode === activeMode);
-    if (sameModeRemaining.length > 0) {
-      await openList(sameModeRemaining[0].id, null);
-      window.location.hash = `#/list/${sameModeRemaining[0].id}`;
-    } else {
-      setActiveList(null);
-      setTiers([]);
-      setItems([]);
-      window.location.hash = '';
+    try {
+      await deleteTierList(listId, isCloud);
+      const remaining = lists.filter((l) => l.id !== listId);
+      setLists(remaining);
+      const sameModeRemaining = remaining.filter((l) => l.mode === activeMode);
+      if (sameModeRemaining.length > 0) {
+        await openList(sameModeRemaining[0].id, null);
+        window.location.hash = `#/list/${sameModeRemaining[0].id}`;
+      } else {
+        setActiveList(null);
+        setTiers([]);
+        setItems([]);
+        window.location.hash = '';
+      }
+      showToast('List deleted');
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to delete list.'), 'err');
     }
-    showToast('List deleted');
   };
 
   const handleItemsChange = (nextItems: TierItem[]) => {
@@ -398,8 +409,15 @@ export function App() {
   };
 
   const handleDeleteItem = async (itemId: string) => {
+    const prevItems = items;
+    lastLocalItemsSaveRef.current = Date.now();
     setItems((prev) => prev.filter((i) => i.id !== itemId));
-    await removeItem(itemId, isCloud);
+    try {
+      await removeItem(itemId, isCloud);
+    } catch (err) {
+      setItems(prevItems);
+      showToast(getErrorMessage(err, 'Failed to remove anime.'), 'err');
+    }
   };
 
   const handleAddTier = async () => {
@@ -414,20 +432,40 @@ export function App() {
       score_max: null,
     };
     setTiers((prev) => [...prev, newTier]);
-    const saved = await upsertTier(newTier, isCloud);
-    setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
+    try {
+      const saved = await upsertTier(newTier, isCloud);
+      setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
+    } catch (err) {
+      setTiers((prev) => prev.filter((t) => t.id !== newTier.id));
+      showToast(getErrorMessage(err, 'Failed to add tier.'), 'err');
+    }
   };
 
   const handleUpdateTier = async (updated: TierRow) => {
+    const prevTiers = tiers;
     setTiers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-    await upsertTier(updated, isCloud);
+    try {
+      await upsertTier(updated, isCloud);
+    } catch (err) {
+      setTiers(prevTiers);
+      showToast(getErrorMessage(err, 'Failed to update tier.'), 'err');
+    }
   };
 
   const handleDeleteTier = async (tierId: string) => {
     if (!confirm('Remove this tier? Anime inside will move to the Unranked pool.')) return;
+    const prevTiers = tiers;
+    const prevItems = items;
+    lastLocalItemsSaveRef.current = Date.now();
     setTiers((prev) => prev.filter((t) => t.id !== tierId));
     setItems((prev) => prev.map((i) => (i.tier_id === tierId ? { ...i, tier_id: null } : i)));
-    await deleteTierRow(tierId, isCloud);
+    try {
+      await deleteTierRow(tierId, isCloud);
+    } catch (err) {
+      setTiers(prevTiers);
+      setItems(prevItems);
+      showToast(getErrorMessage(err, 'Failed to delete tier.'), 'err');
+    }
   };
 
   const handleReorderTier = async (tierId: string, direction: 'up' | 'down') => {
@@ -435,14 +473,20 @@ export function App() {
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (idx === -1 || swapIdx < 0 || swapIdx >= tiers.length) return;
 
+    const prevTiers = tiers;
     const next = [...tiers];
     [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
     const normalized = next.map((t, i) => ({ ...t, position: i }));
     setTiers(normalized);
-    await Promise.all([
-      upsertTier(normalized[idx], isCloud),
-      upsertTier(normalized[swapIdx], isCloud),
-    ]);
+    try {
+      await Promise.all([
+        upsertTier(normalized[idx], isCloud),
+        upsertTier(normalized[swapIdx], isCloud),
+      ]);
+    } catch (err) {
+      setTiers(prevTiers);
+      showToast(getErrorMessage(err, 'Failed to reorder tiers.'), 'err');
+    }
   };
 
   const handleAutoArrangeByScore = () => {
@@ -482,7 +526,15 @@ export function App() {
 
   const handleTitleBlur = async () => {
     if (!activeList) return;
-    await updateListMeta(activeList.id, { title: activeList.title }, isCloud);
+    const cleanTitle = activeList.title.trim() || 'Untitled Tier List';
+    if (cleanTitle !== activeList.title) {
+      handleTitleChange(cleanTitle);
+    }
+    try {
+      await updateListMeta(activeList.id, { title: cleanTitle }, isCloud);
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to save list title.'), 'err');
+    }
   };
 
   const handleSignOut = async () => {

@@ -261,7 +261,7 @@ Deno.serve(async (req) => {
       }
 
       const userId = userData.user.id;
-      await adminClient.from('anilist_tokens').upsert({
+      const { error: tokenSaveErr } = await adminClient.from('anilist_tokens').upsert({
         user_id: userId,
         anilist_id: viewer.id,
         anilist_username: viewer.name,
@@ -269,6 +269,12 @@ Deno.serve(async (req) => {
         expires_at: expiresAt,
         updated_at: new Date().toISOString(),
       });
+      if (tokenSaveErr) {
+        return Response.json(
+          { error: `Failed to save AniList token: ${tokenSaveErr.message}` },
+          { status: 500, headers: corsHeaders },
+        );
+      }
 
       await adminClient
         .from('profiles')
@@ -336,7 +342,7 @@ Deno.serve(async (req) => {
 
     await adminClient.auth.admin.updateUserById(targetUserId, { user_metadata: userMetadata });
 
-    await adminClient.from('anilist_tokens').upsert({
+    const { error: tokenSaveErr } = await adminClient.from('anilist_tokens').upsert({
       user_id: targetUserId,
       anilist_id: viewer.id,
       anilist_username: viewer.name,
@@ -344,6 +350,12 @@ Deno.serve(async (req) => {
       expires_at: expiresAt,
       updated_at: new Date().toISOString(),
     });
+    if (tokenSaveErr) {
+      return Response.json(
+        { error: `Failed to save AniList token: ${tokenSaveErr.message}` },
+        { status: 500, headers: corsHeaders },
+      );
+    }
 
     // 4. Generate one-time magiclink token_hash so client gets a real Supabase session
     const { data: linkData, error: linkError } = await adminClient.auth.admin.generateLink({

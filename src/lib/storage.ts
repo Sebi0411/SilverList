@@ -354,7 +354,7 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
     }));
     const { error } = await supabase
       .from('tier_items')
-      .upsert(payload, { onConflict: 'list_id,anilist_id' });
+      .upsert(payload, { onConflict: 'id' });
     if (error) console.error('Failed to persist item order:', error);
     return;
   }
