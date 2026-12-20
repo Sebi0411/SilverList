@@ -173,7 +173,7 @@ export function Header({
             }`}
           >
             <Disc3 className="h-4 w-4" />
-            The Wheel
+            The Wheel™
           </button>
         </nav>
 

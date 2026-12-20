@@ -24,9 +24,17 @@ import type { AniListAnimeEntry, UserProfile, WheelEntry } from '../types';
 import { fetchAniListAnimeList } from '../lib/storage';
 import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { playEliminateSound, playWheelTick, playWinnerChime } from '../lib/wheelSound';
+import {
+  playEliminateSound,
+  playWheelTick,
+  playWinnerChime,
+  WHEEL_SOUND_OPTIONS,
+  type WheelSoundStyle,
+} from '../lib/wheelSound';
 
 const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
+const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
+const WHEEL_SOUND_KEY = 'silverlist_wheel_sound_v1';
 const PTW_POOL_KEY = 'silverlist_ptw_pool_v1';
 const PTW_USER_KEY = 'silverlist_ptw_user_v1';
 
@@ -161,6 +169,15 @@ export function WheelPage({
 
   const [spinMode, setSpinMode] = useState<SpinMode>('classic');
   const [muted, setMuted] = useState(false);
+  const [soundStyle, setSoundStyle] = useState<WheelSoundStyle>(() => {
+    try {
+      const saved = localStorage.getItem(WHEEL_SOUND_KEY) as WheelSoundStyle | null;
+      if (saved && WHEEL_SOUND_OPTIONS.some((o) => o.id === saved)) return saved;
+    } catch {
+      // ignore
+    }
+    return 'kalimba';
+  });
   const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [pointerTick, setPointerTick] = useState(false);
@@ -171,7 +188,7 @@ export function WheelPage({
     kind: 'winner' | 'eliminated' | 'survivor';
   } | null>(null);
   const [history, setHistory] = useState<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(
-    [],
+    () => readStored<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(WHEEL_HISTORY_KEY, []).slice(0, 5),
   );
   const [eliminatedEntries, setEliminatedEntries] = useState<WheelEntry[]>([]);
 
@@ -180,6 +197,8 @@ export function WheelPage({
   const pointerTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
+  const soundStyleRef = useRef<WheelSoundStyle>(soundStyle);
+  soundStyleRef.current = soundStyle;
 
   // Sync prefilled AniList username once profile loads
   useEffect(() => {
@@ -204,6 +223,14 @@ export function WheelPage({
       // ignore quota errors
     }
   }, [ptwPool]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WHEEL_HISTORY_KEY, JSON.stringify(history.slice(0, 5)));
+    } catch {
+      // ignore quota errors
+    }
+  }, [history]);
 
   // Cleanup timers on unmount
   useEffect(() => {
@@ -316,7 +343,7 @@ export function WheelPage({
         setActivePointerEntry(segNow.entry);
         triggerPointerBounce();
         if (!mutedRef.current) {
-          playWheelTick(1 - t);
+          playWheelTick(soundStyleRef.current, 1 - t);
         }
       }
 
@@ -331,7 +358,7 @@ export function WheelPage({
           if (!mutedRef.current) playEliminateSound();
           setEntries((prev) => prev.filter((e) => e.id !== landed.id));
           setEliminatedEntries((prev) => [landed, ...prev]);
-          setHistory((prev) => [{ entry: landed, kind: 'eliminated' as const }, ...prev].slice(0, 12));
+          setHistory((prev) => [{ entry: landed, kind: 'eliminated' as const }, ...prev].slice(0, 5));
           setResultModal({ entry: landed, kind: 'eliminated' });
         } else if (spinMode === 'elimination' && entries.length === 2) {
           // Knock out the landed one — the remaining entry is the Last One Standing!
@@ -344,12 +371,12 @@ export function WheelPage({
               { entry: survivor, kind: 'winner' as const },
               { entry: landed, kind: 'eliminated' as const },
               ...prev,
-            ].slice(0, 12),
+            ].slice(0, 5),
           );
           setResultModal({ entry: survivor, kind: 'survivor' });
         } else {
           if (!mutedRef.current) playWinnerChime();
-          setHistory((prev) => [{ entry: landed, kind: 'winner' as const }, ...prev].slice(0, 12));
+          setHistory((prev) => [{ entry: landed, kind: 'winner' as const }, ...prev].slice(0, 5));
           setResultModal({ entry: landed, kind: 'winner' });
         }
       }
@@ -610,17 +637,15 @@ export function WheelPage({
     <div className="space-y-3">
       {/* Page Title Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h2
-            style={{ fontFamily: 'var(--font-display)' }}
-            className="text-2xl font-extrabold tracking-tight text-slate-100 sm:text-[28px]"
-          >
-            The Wheel
-          </h2>
-          <span className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 font-mono text-xs text-slate-400">
-            {entries.length} {entries.length === 1 ? 'slice' : 'slices'}
+        <h2
+          style={{ fontFamily: 'var(--font-display)' }}
+          className="text-2xl font-extrabold tracking-tight text-slate-100 sm:text-[28px]"
+        >
+          The Wheel
+          <span className="ml-0.5 font-sans text-xl font-bold text-slate-300 sm:text-2xl">
+            ™
           </span>
-        </div>
+        </h2>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Classic vs Elimination Mode */}
@@ -654,19 +679,45 @@ export function WheelPage({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setMuted((m) => !m)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.08]"
-            title={muted ? 'Unmute wheel sounds' : 'Mute wheel sounds'}
-          >
-            {muted ? (
-              <VolumeX className="h-4 w-4 text-slate-400" />
-            ) : (
-              <Volume2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+          {/* Sound Toggle + Tick Style Picker */}
+          <div className="flex items-center rounded-xl border border-white/[0.1] bg-[#0c1018]/90 p-0.5">
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.08]"
+              title={muted ? 'Unmute wheel sounds' : 'Mute wheel sounds'}
+            >
+              {muted ? (
+                <VolumeX className="h-4 w-4 text-slate-400" />
+              ) : (
+                <Volume2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+              )}
+              <span className="hidden sm:inline">{muted ? 'Muted' : 'Sound'}</span>
+            </button>
+            {!muted && (
+              <select
+                aria-label="Wheel tick sound style"
+                value={soundStyle}
+                onChange={(e) => {
+                  const next = e.target.value as WheelSoundStyle;
+                  setSoundStyle(next);
+                  try {
+                    localStorage.setItem(WHEEL_SOUND_KEY, next);
+                  } catch {
+                    // ignore
+                  }
+                  playWheelTick(next, 0.55);
+                }}
+                className="cursor-pointer rounded-lg border-l border-white/[0.08] bg-transparent py-1.5 pr-2 pl-2 text-xs font-medium text-slate-300 outline-none hover:text-white"
+              >
+                {WHEEL_SOUND_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id} className="bg-[#0b0e16] text-slate-100">
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             )}
-            <span className="hidden sm:inline">{muted ? 'Muted' : 'Sound'}</span>
-          </button>
+          </div>
 
           <button
             type="button"
@@ -684,12 +735,25 @@ export function WheelPage({
         {/* LEFT PANEL: Custom Plain-Text Entries & Spin History */}
         <section className="silver-top-hairline order-2 flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-3.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:order-1 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[310px] xl:shrink-0 2xl:w-[340px]">
           <div className="mb-2.5 flex items-center justify-between">
-            <h3
-              className="text-xs font-bold uppercase tracking-[0.12em] text-slate-300"
-              style={{ fontFamily: 'var(--font-display)' }}
-            >
-              Suggestions
-            </h3>
+            <div className="flex items-center gap-2">
+              <h3
+                className="text-xs font-bold uppercase tracking-[0.12em] text-slate-300"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Suggestions
+              </h3>
+              <span
+                className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                style={{
+                  borderColor: 'var(--sl-accent-border)',
+                  backgroundColor: 'var(--sl-accent-bg)',
+                  color: 'var(--sl-accent-soft)',
+                }}
+                title={`${entries.length} ${entries.length === 1 ? 'slice' : 'slices'} on The Wheel`}
+              >
+                {entries.length}
+              </span>
+            </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
