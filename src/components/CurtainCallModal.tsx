@@ -191,6 +191,37 @@ function createParticleSpriteTexture(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(canvas);
 }
 
+/** Procedural neutral ribbed Japanese washi paper texture tinted dynamically by Silver / Yato mode. */
+function createPaperLanternTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  // Luminance-only candlelit core so Three.js material color tints cleanly to ice-silver or crimson
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, '#3a4252');
+  grad.addColorStop(0.16, '#8c99ad');
+  grad.addColorStop(0.45, '#eef4ff');
+  grad.addColorStop(0.55, '#ffffff');
+  grad.addColorStop(0.84, '#8c99ad');
+  grad.addColorStop(1, '#3a4252');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle horizontal bamboo ribs
+  for (let y = 20; y < 240; y += 22) {
+    ctx.fillStyle = 'rgba(8, 12, 20, 0.34)';
+    ctx.fillRect(0, y, 256, 3);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(0, y + 3, 256, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Shortest signed angular delta (-PI to PI) so 360° camera glides smoothly without spinning backward. */
 function shortestAngleDelta(from: number, to: number): number {
   let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
@@ -559,28 +590,59 @@ export default function CurtainCallModal({
     scene.add(moonMesh);
     disposables.push(moonGeo, moonMat);
 
-    // 2. Stylized 3D Edo Torii Shrine Gate
+    const pSprite = createParticleSpriteTexture();
+    const lanternTex = createPaperLanternTexture();
+    disposables.push(pSprite, lanternTex);
+
+    // 2. Sculptural 3D Edo Torii Shrine Gate — mysterious moonlit silhouette with subtle rim presence
     // In 360° Grand Pantheon mode it rises dramatically in the sanctuary center; in Arc mode behind the arc
     const toriiGroup = new THREE.Group();
     const toriiMat = new THREE.MeshStandardMaterial({
-      color: '#181219',
-      roughness: 0.42,
-      metalness: 0.48,
-      emissive: new THREE.Color(yatoRef.current ? '#450a0a' : '#082f49'),
-      emissiveIntensity: 0.65,
+      color: new THREE.Color(yatoRef.current ? '#4a1216' : '#14253d'),
+      roughness: 0.48,
+      metalness: 0.38,
+      emissive: new THREE.Color(yatoRef.current ? '#3b0a0e' : '#0c2745'),
+      emissiveIntensity: 0.52,
     });
-    const toriiScale = isFullCircle ? Math.min(1.35, Math.max(0.9, ringRadius / 11)) : 1.0;
-    const pillarGeo = new THREE.CylinderGeometry(0.24, 0.3, 9.2, 14);
+    const toriiCapMat = new THREE.MeshStandardMaterial({
+      color: '#0c1018',
+      roughness: 0.5,
+      metalness: 0.45,
+      emissive: new THREE.Color(yatoRef.current ? '#240608' : '#081829'),
+      emissiveIntensity: 0.32,
+    });
+    const toriiPlaqueMat = new THREE.MeshStandardMaterial({
+      color: '#121620',
+      roughness: 0.38,
+      metalness: 0.6,
+      emissive: new THREE.Color(yatoRef.current ? '#7f1d1d' : '#1d4f73'),
+      emissiveIntensity: 0.42,
+    });
+
+    const toriiScale = isFullCircle ? Math.min(1.35, Math.max(0.95, ringRadius / 10.5)) : 1.04;
+    const pillarGeo = new THREE.CylinderGeometry(0.25, 0.32, 9.2, 16);
     const leftPillar = new THREE.Mesh(pillarGeo, toriiMat);
     leftPillar.position.set(-4.2, 2.4, 0);
     const rightPillar = new THREE.Mesh(pillarGeo, toriiMat);
     rightPillar.position.set(4.2, 2.4, 0);
 
-    const topBeamGeo = new THREE.BoxGeometry(11.8, 0.55, 0.72);
+    // Stone base plinths (kamebara) resting on the mirror lake
+    const plinthGeo = new THREE.CylinderGeometry(0.42, 0.54, 1.05, 16);
+    const leftPlinth = new THREE.Mesh(plinthGeo, toriiCapMat);
+    leftPlinth.position.set(-4.2, 0.48, 0);
+    const rightPlinth = new THREE.Mesh(plinthGeo, toriiCapMat);
+    rightPlinth.position.set(4.2, 0.48, 0);
+
+    const topBeamGeo = new THREE.BoxGeometry(11.8, 0.55, 0.74);
     const topBeam = new THREE.Mesh(topBeamGeo, toriiMat);
     topBeam.position.set(0, 7.1, 0);
 
-    const capLeftGeo = new THREE.BoxGeometry(1.8, 0.48, 0.7);
+    // Dark kasagi top roof ridge along the upper lintel
+    const roofCapGeo = new THREE.BoxGeometry(12.2, 0.24, 0.88);
+    const roofCap = new THREE.Mesh(roofCapGeo, toriiCapMat);
+    roofCap.position.set(0, 7.46, 0);
+
+    const capLeftGeo = new THREE.BoxGeometry(1.9, 0.48, 0.72);
     const capLeft = new THREE.Mesh(capLeftGeo, toriiMat);
     capLeft.position.set(-6.2, 7.36, 0);
     capLeft.rotation.z = -0.22;
@@ -588,19 +650,210 @@ export default function CurtainCallModal({
     capRight.position.set(6.2, 7.36, 0);
     capRight.rotation.z = 0.22;
 
-    const subBeamGeo = new THREE.BoxGeometry(9.8, 0.36, 0.5);
+    const subBeamGeo = new THREE.BoxGeometry(10.6, 0.38, 0.52);
     const subBeam = new THREE.Mesh(subBeamGeo, toriiMat);
     subBeam.position.set(0, 5.75, 0);
 
-    const plaqueGeo = new THREE.BoxGeometry(0.75, 1.15, 0.48);
-    const plaque = new THREE.Mesh(plaqueGeo, toriiMat);
+    const plaqueGeo = new THREE.BoxGeometry(0.84, 1.22, 0.52);
+    const plaque = new THREE.Mesh(plaqueGeo, toriiPlaqueMat);
     plaque.position.set(0, 6.42, 0);
 
-    toriiGroup.add(leftPillar, rightPillar, topBeam, capLeft, capRight, subBeam, plaque);
+    // Restrained shrine uplight so Torii edges catch soft moonlit sheen without feeling loud
+    const toriiLight = new THREE.PointLight(
+      yatoRef.current ? '#ef4444' : '#7dd3fc',
+      2.2,
+      22,
+    );
+    toriiLight.position.set(0, 3.8, 2.2);
+
+    toriiGroup.add(
+      leftPillar,
+      rightPillar,
+      leftPlinth,
+      rightPlinth,
+      topBeam,
+      roofCap,
+      capLeft,
+      capRight,
+      subBeam,
+      plaque,
+      toriiLight,
+    );
     toriiGroup.scale.setScalar(toriiScale);
     toriiGroup.position.set(0, -2.2, isFullCircle ? 0 : -15.5);
     scene.add(toriiGroup);
-    disposables.push(pillarGeo, topBeamGeo, capLeftGeo, subBeamGeo, plaqueGeo, toriiMat);
+    disposables.push(
+      pillarGeo,
+      plinthGeo,
+      topBeamGeo,
+      roofCapGeo,
+      capLeftGeo,
+      subBeamGeo,
+      plaqueGeo,
+      toriiMat,
+      toriiCapMat,
+      toriiPlaqueMat,
+    );
+
+    // 2b. Traditional Japanese Paper Lanterns (Chōchin): 2 hanging from Torii + 8 distant background lanterns
+    const lanternBodyGeo = new THREE.SphereGeometry(0.32, 16, 12);
+    lanternBodyGeo.scale(0.84, 1.28, 0.84);
+    const lanternCapGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.08, 12);
+    const lanternCordGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.85, 6);
+    const lanternCapMat = new THREE.MeshStandardMaterial({
+      color: '#0e1118',
+      roughness: 0.5,
+      metalness: 0.4,
+    });
+    const hangingLanternBodyMat = new THREE.MeshBasicMaterial({
+      map: lanternTex,
+      color: new THREE.Color(yatoRef.current ? '#ef4444' : '#bae6fd'),
+      toneMapped: false,
+      fog: false,
+    });
+    const bgLanternBodyMat = new THREE.MeshBasicMaterial({
+      map: lanternTex,
+      color: new THREE.Color(yatoRef.current ? '#dc2626' : '#93c5fd'),
+      transparent: true,
+      opacity: 0.78,
+      toneMapped: false,
+      fog: true,
+    });
+    disposables.push(
+      lanternBodyGeo,
+      lanternCapGeo,
+      lanternCordGeo,
+      lanternCapMat,
+      hangingLanternBodyMat,
+      bgLanternBodyMat,
+    );
+
+    interface HangingLanternHandle {
+      pivot: THREE.Group;
+      glowMat: THREE.SpriteMaterial;
+      phase: number;
+    }
+    interface FloatingLanternHandle {
+      group: THREE.Group;
+      glowMat: THREE.SpriteMaterial;
+      basePos: THREE.Vector3;
+      orbitAngle: number;
+      orbitR: number;
+      speed: number;
+      phase: number;
+    }
+
+    const hangingLanterns: HangingLanternHandle[] = [];
+    const floatingLanterns: FloatingLanternHandle[] = [];
+
+    const createLanternAssembly = (
+      scale: number,
+      includeCord: boolean,
+      isBackground: boolean,
+    ) => {
+      const assembly = new THREE.Group();
+      if (includeCord) {
+        const cord = new THREE.Mesh(lanternCordGeo, lanternCapMat);
+        cord.position.y = -0.42;
+        assembly.add(cord);
+      }
+
+      const bodyY = includeCord ? -1.05 : 0;
+      const body = new THREE.Mesh(
+        lanternBodyGeo,
+        isBackground ? bgLanternBodyMat : hangingLanternBodyMat,
+      );
+      body.position.y = bodyY;
+      body.scale.setScalar(scale);
+
+      const topCap = new THREE.Mesh(lanternCapGeo, lanternCapMat);
+      topCap.position.y = bodyY + 0.41 * scale;
+      topCap.scale.setScalar(scale);
+
+      const bottomCap = new THREE.Mesh(lanternCapGeo, lanternCapMat);
+      bottomCap.position.y = bodyY - 0.41 * scale;
+      bottomCap.scale.setScalar(scale);
+
+      const glowMat = new THREE.SpriteMaterial({
+        map: pSprite,
+        color: new THREE.Color(yatoRef.current ? '#dc2626' : '#38bdf8'),
+        transparent: true,
+        opacity: isBackground ? 0.28 : 0.38,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+        fog: isBackground,
+      });
+      disposables.push(glowMat);
+      const glow = new THREE.Sprite(glowMat);
+      glow.position.y = bodyY;
+      const glowSize = isBackground ? 1.85 * scale : 1.75 * scale;
+      glow.scale.set(glowSize, glowSize, 1);
+      glow.renderOrder = 3;
+
+      assembly.add(body, topCap, bottomCap, glow);
+      return { assembly, glowMat };
+    };
+
+    // 2 Hanging Torii Chōchin Lanterns swaying gently from the outer ends of the lower beam
+    [-4.95, 4.95].forEach((lx, idx) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(lx, 5.56, 0);
+      const { assembly, glowMat } = createLanternAssembly(1.12, true, false);
+      pivot.add(assembly);
+      toriiGroup.add(pivot);
+      hangingLanterns.push({ pivot, glowMat, phase: idx * 2.1 });
+    });
+
+    // Subtle theme-tinted illumination from the hanging Torii lanterns
+    const toriiLanternLight = new THREE.PointLight(
+      yatoRef.current ? '#ef4444' : '#38bdf8',
+      1.9,
+      18,
+    );
+    toriiLanternLight.position.set(0, 4.3, 1.1);
+    toriiGroup.add(toriiLanternLight);
+
+    // 8 Distant Background Paper Lanterns placed far out on the horizon — zero center clutter!
+    const FLOATING_LANTERN_COUNT = 8;
+    for (let i = 0; i < FLOATING_LANTERN_COUNT; i++) {
+      const frac = i / FLOATING_LANTERN_COUNT;
+      let orbitAngle = frac * Math.PI * 2 + 0.35;
+      let orbitR = 0;
+      let y = 0;
+      let x = 0;
+      let z = 0;
+
+      if (isFullCircle) {
+        // Strictly far outside the ring in the distant night sky (never inside near the Torii or cards)
+        orbitR = ringRadius + 15 + (i % 3) * 4.5;
+        y = 4.6 + (i % 4) * 2.1;
+        x = Math.sin(orbitAngle) * orbitR;
+        z = Math.cos(orbitAngle) * orbitR;
+      } else {
+        // Distant horizon framing far behind the Torii gate
+        const spreadX = (frac - 0.5) * 46;
+        // Keep the direct moon center open so lanterns frame the left/right edges gracefully
+        x = Math.abs(spreadX) < 7 ? (spreadX < 0 ? -9 : 9) : spreadX;
+        z = -24 - (i % 3) * 5.5;
+        y = 3.8 + (i % 4) * 2.0;
+      }
+
+      const scale = 0.62 + (i % 3) * 0.14;
+      const { assembly, glowMat } = createLanternAssembly(scale, false, true);
+      assembly.position.set(x, y, z);
+      scene.add(assembly);
+
+      floatingLanterns.push({
+        group: assembly,
+        glowMat,
+        basePos: new THREE.Vector3(x, y, z),
+        orbitAngle,
+        orbitR,
+        speed: 0.018 + (i % 3) * 0.008,
+        phase: i * 1.61,
+      });
+    }
 
     // 3. Rippling Obsidian Mirror Water Floor (Custom GLSL Shader)
     const waterSize = Math.max(120, ringRadius * 7);
@@ -726,14 +979,11 @@ export default function CurtainCallModal({
         img.src = withCorsCacheBuster(entry.item.cover_url);
       }
 
-      // Use unlit-leaning vibrant front material so artwork colors stay true & vivid in dark mode
-      const frontMat = new THREE.MeshStandardMaterial({
+      // True 1:1 vivid cover brightness matching the 2D TierBoard cards from every 360° angle
+      const frontMat = new THREE.MeshBasicMaterial({
         map: posterTex,
-        roughness: 0.28,
-        metalness: 0.04,
-        emissive: new THREE.Color('#ffffff'),
-        emissiveMap: posterTex,
-        emissiveIntensity: 0.28,
+        toneMapped: false,
+        fog: false,
       });
       disposables.push(frontMat);
 
@@ -754,7 +1004,9 @@ export default function CurtainCallModal({
       const rimMat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(entry.tierColor),
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.58,
+        toneMapped: false,
+        fog: false,
       });
       disposables.push(rimMat);
 
@@ -811,7 +1063,6 @@ export default function CurtainCallModal({
     }
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-    const pSprite = createParticleSpriteTexture();
     const pMat = new THREE.PointsMaterial({
       size: 0.24,
       map: pSprite,
@@ -824,7 +1075,7 @@ export default function CurtainCallModal({
     const particlePoints = new THREE.Points(pGeo, pMat);
     particlePoints.renderOrder = 3;
     scene.add(particlePoints);
-    disposables.push(pGeo, pSprite, pMat);
+    disposables.push(pGeo, pMat);
 
     // ================= CAMERA ORBIT + PERIMETER FOCUS + FRONT-FACE RAYCAST =================
     const minOrbitDist = isFullCircle ? ringRadius + 3.8 : 6.2;
@@ -963,12 +1214,25 @@ export default function CurtainCallModal({
     const tempRight = new THREE.Vector3();
     const silverColor = new THREE.Color('#7dd3fc');
     const silverAccent = new THREE.Color('#38bdf8');
-    const silverTorii = new THREE.Color('#082f49');
+    const silverToriiBase = new THREE.Color('#14253d');
+    const silverToriiEmissive = new THREE.Color('#0c2745');
+    const silverToriiCapEmissive = new THREE.Color('#081829');
+    const silverPlaqueEmissive = new THREE.Color('#1d4f73');
+    const silverLanternBody = new THREE.Color('#bae6fd');
+    const silverBgLanternBody = new THREE.Color('#93c5fd');
+    const silverLanternGlow = new THREE.Color('#38bdf8');
     const silverKeyColor = new THREE.Color('#bae6fd');
     const silverParticleColor = new THREE.Color('#bae6fd');
+
     const yatoColor = new THREE.Color('#ef4444');
     const yatoAccent = new THREE.Color('#dc2626');
-    const yatoTorii = new THREE.Color('#450a0a');
+    const yatoToriiBase = new THREE.Color('#4a1216');
+    const yatoToriiEmissive = new THREE.Color('#3b0a0e');
+    const yatoToriiCapEmissive = new THREE.Color('#240608');
+    const yatoPlaqueEmissive = new THREE.Color('#7f1d1d');
+    const yatoLanternBody = new THREE.Color('#ef4444');
+    const yatoBgLanternBody = new THREE.Color('#dc2626');
+    const yatoLanternGlow = new THREE.Color('#dc2626');
     const yatoKeyColor = new THREE.Color('#fecaca');
     const yatoParticleColor = new THREE.Color('#f87171');
 
@@ -992,8 +1256,40 @@ export default function CurtainCallModal({
       waterUniforms.uTime.value = elapsed;
       rimLight.color.lerp(isYato ? yatoColor : silverAccent, colorLerp);
       keyLight.color.lerp(isYato ? yatoKeyColor : silverKeyColor, colorLerp);
-      toriiMat.emissive.lerp(isYato ? yatoTorii : silverTorii, colorLerp);
+      toriiMat.color.lerp(isYato ? yatoToriiBase : silverToriiBase, colorLerp);
+      toriiMat.emissive.lerp(isYato ? yatoToriiEmissive : silverToriiEmissive, colorLerp);
+      toriiCapMat.emissive.lerp(isYato ? yatoToriiCapEmissive : silverToriiCapEmissive, colorLerp);
+      toriiPlaqueMat.emissive.lerp(isYato ? yatoPlaqueEmissive : silverPlaqueEmissive, colorLerp);
+      toriiLight.color.lerp(isYato ? yatoColor : silverColor, colorLerp);
+      toriiLanternLight.color.lerp(isYato ? yatoLanternGlow : silverLanternGlow, colorLerp);
+      hangingLanternBodyMat.color.lerp(isYato ? yatoLanternBody : silverLanternBody, colorLerp);
+      bgLanternBodyMat.color.lerp(isYato ? yatoBgLanternBody : silverBgLanternBody, colorLerp);
       pMat.color.lerp(isYato ? yatoParticleColor : silverParticleColor, colorLerp);
+
+      // Animate hanging Torii paper lanterns (gentle breeze sway + subtle lantern pulse)
+      const targetLanternGlow = isYato ? yatoLanternGlow : silverLanternGlow;
+      for (const hl of hangingLanterns) {
+        hl.pivot.rotation.z = Math.sin(elapsed * 1.15 + hl.phase) * 0.06;
+        hl.pivot.rotation.x = Math.cos(elapsed * 0.85 + hl.phase) * 0.03;
+        hl.glowMat.color.lerp(targetLanternGlow, colorLerp);
+        hl.glowMat.opacity = 0.36 + Math.sin(elapsed * 3.1 + hl.phase) * 0.06;
+      }
+
+      // Animate distant background paper lanterns (slow serene horizon drift)
+      for (const fl of floatingLanterns) {
+        if (isFullCircle) {
+          const a = fl.orbitAngle + elapsed * fl.speed;
+          fl.group.position.x = Math.sin(a) * fl.orbitR;
+          fl.group.position.z = Math.cos(a) * fl.orbitR;
+        } else {
+          fl.group.position.x = fl.basePos.x + Math.sin(elapsed * 0.35 + fl.phase) * 0.85;
+          fl.group.position.z = fl.basePos.z + Math.cos(elapsed * 0.28 + fl.phase) * 0.6;
+        }
+        fl.group.position.y = fl.basePos.y + Math.sin(elapsed * 0.75 + fl.phase) * 0.3;
+        fl.group.rotation.z = Math.sin(elapsed * 0.95 + fl.phase) * 0.04;
+        fl.glowMat.color.lerp(targetLanternGlow, colorLerp);
+        fl.glowMat.opacity = 0.26 + Math.sin(elapsed * 2.4 + fl.phase) * 0.06;
+      }
 
       const curFocused = focusedIdxRef.current;
       const camSmooth = 1 - Math.exp(-5.0 * dt);
