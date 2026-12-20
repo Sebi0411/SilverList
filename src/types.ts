@@ -1,4 +1,14 @@
 export type ListMode = 'manual' | 'anilist_score';
+export type AppTab = ListMode | 'wheel';
+
+export interface WheelEntry {
+  id: string;
+  label: string;
+  color: string;
+  weight: number;
+  anilist_id?: number;
+  cover_url?: string | null;
+}
 
 export interface UserProfile {
   id: string;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
+  AppTab,
   ListMode,
   PresenceMember,
   TierItem,
@@ -11,6 +12,7 @@ import type {
 } from './types';
 import { Header } from './components/Header';
 import { TierBoard } from './components/TierBoard';
+import { WheelPage } from './components/WheelPage';
 import { AuthModal } from './components/AuthModal';
 import { ShareModal } from './components/ShareModal';
 import { ImportModal } from './components/ImportModal';
@@ -32,16 +34,20 @@ import {
 import { generateLocalId, matchTierIdForScore, TIER_COLOR_PRESETS } from './lib/sampleData';
 
 interface ParsedHashRoute {
+  isWheel: boolean;
   listId: string | null;
   shareCode: string | null;
 }
 
 function parseHashRoute(): ParsedHashRoute {
-  const hash = window.location.hash; // e.g. #/list/<uuid>?share=<code>
+  const hash = window.location.hash; // e.g. #/list/<uuid>?share=<code> or #/wheel?items=...
+  if (/^#\/wheel(?:\?.*)?$/.test(hash)) {
+    return { isWheel: true, listId: null, shareCode: null };
+  }
   const match = hash.match(/^#\/list\/([^?]+)(?:\?(.*))?$/);
-  if (!match) return { listId: null, shareCode: null };
+  if (!match) return { isWheel: false, listId: null, shareCode: null };
   const params = new URLSearchParams(match[2] ?? '');
-  return { listId: match[1], shareCode: params.get('share') };
+  return { isWheel: false, listId: match[1], shareCode: params.get('share') };
 }
 
 const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
@@ -60,6 +66,9 @@ export function App() {
 
   const [lists, setLists] = useState<TierList[]>([]);
   const [activeMode, setActiveMode] = useState<ListMode>('manual');
+  const [activeTab, setActiveTab] = useState<AppTab>(() =>
+    parseHashRoute().isWheel ? 'wheel' : 'manual',
+  );
   const [activeList, setActiveList] = useState<TierList | null>(null);
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [items, setItems] = useState<TierItem[]>([]);
@@ -232,6 +241,7 @@ export function App() {
         }
         setActiveList(full.list);
         setActiveMode(full.list.mode);
+        setActiveTab(full.list.mode);
         setTiers(full.tiers);
         setItems(full.items);
       } finally {
@@ -256,7 +266,10 @@ export function App() {
       if (!active) return;
       setLists(myLists);
 
-      if (route.listId) {
+      if (route.isWheel) {
+        setActiveTab('wheel');
+        setLoadingList(false);
+      } else if (route.listId) {
         await openList(route.listId, route.shareCode);
       } else if (myLists.length > 0) {
         const preferred = myLists.find((l) => l.mode === activeMode) ?? myLists[0];
@@ -272,7 +285,9 @@ export function App() {
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
-      if (route.listId) {
+      if (route.isWheel) {
+        setActiveTab('wheel');
+      } else if (route.listId) {
         openList(route.listId, route.shareCode);
       }
     };
@@ -345,9 +360,17 @@ export function App() {
     };
   }, [isCloud, activeList?.id, profile]);
 
-  const handleModeChange = async (mode: ListMode) => {
-    setActiveMode(mode);
-    const matching = lists.find((l) => l.mode === mode);
+  const handleTabChange = async (tab: AppTab) => {
+    setActiveTab(tab);
+    if (tab === 'wheel') {
+      if (!window.location.hash.startsWith('#/wheel')) {
+        window.location.hash = '#/wheel';
+      }
+      return;
+    }
+
+    setActiveMode(tab);
+    const matching = lists.find((l) => l.mode === tab);
     if (matching) {
       window.location.hash = `#/list/${matching.id}`;
       await openList(matching.id, null);
@@ -372,6 +395,7 @@ export function App() {
       setLists((prev) => [full.list, ...prev]);
       setActiveList(full.list);
       setActiveMode(mode);
+      setActiveTab(mode);
       setTiers(full.tiers);
       setItems([]);
       window.location.hash = `#/list/${full.list.id}`;
@@ -572,8 +596,8 @@ export function App() {
       <AmbientBackdrop yatoMode={yatoMode} />
 
       <Header
-        activeMode={activeMode}
-        onModeChange={handleModeChange}
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
         lists={lists}
         activeList={activeList}
         onSelectList={handleSelectList}
@@ -597,7 +621,17 @@ export function App() {
       />
 
       <main className="relative z-10 mx-auto w-full px-4 py-3.5 sm:px-8 lg:px-12 xl:px-16">
-        {loadingList ? (
+        {activeTab === 'wheel' ? (
+          <WheelPage
+            profile={profile}
+            yatoMode={yatoMode}
+            onShowToast={showToast}
+            onOpenLinkAniList={() => {
+              setLinkAniListOnly(true);
+              setAuthModalOpen(true);
+            }}
+          />
+        ) : loadingList ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400">
             <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
             <p className="text-sm">Loading tier list...</p>

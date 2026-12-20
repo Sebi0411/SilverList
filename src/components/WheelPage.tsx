@@ -1,0 +1,1529 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Plus,
+  Shuffle,
+  Trash2,
+  Volume2,
+  VolumeX,
+  Dices,
+  Search,
+  Download,
+  Check,
+  Sparkles,
+  Trophy,
+  Skull,
+  RotateCcw,
+  Share2,
+  ListPlus,
+  X,
+  User,
+  Loader2,
+  ExternalLink,
+} from 'lucide-react';
+import type { AniListAnimeEntry, UserProfile, WheelEntry } from '../types';
+import { fetchAniListAnimeList } from '../lib/storage';
+import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
+import { isSupabaseConfigured } from '../lib/supabase';
+import { playEliminateSound, playWheelTick, playWinnerChime } from '../lib/wheelSound';
+
+const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
+const PTW_POOL_KEY = 'silverlist_ptw_pool_v1';
+const PTW_USER_KEY = 'silverlist_ptw_user_v1';
+
+// Curated rich jewel-toned Edo dark-mode slice palette (high contrast with crisp light text)
+const SLICE_PALETTE = [
+  '#b91c1c', // Edo crimson
+  '#1d4ed8', // Indigo sapphire
+  '#0f766e', // Deep jade teal
+  '#b45309', // Kintsugi ochre
+  '#7e22ce', // Royal wisteria
+  '#0369a1', // Haori cerulean
+  '#be185d', // Plum blossom
+  '#15803d', // Pine emerald
+  '#4338ca', // Midnight iris
+  '#c2410c', // Vermilion lantern
+];
+
+const DEFAULT_WHEEL_ENTRIES: WheelEntry[] = [
+  { id: 'def-1', label: 'Gintama', color: SLICE_PALETTE[5], weight: 1 },
+  { id: 'def-2', label: 'Mob Psycho 100', color: SLICE_PALETTE[0], weight: 1 },
+  { id: 'def-3', label: 'Odd Taxi', color: SLICE_PALETTE[3], weight: 1 },
+  { id: 'def-4', label: 'Samurai Champloo', color: SLICE_PALETTE[2], weight: 1 },
+  { id: 'def-5', label: 'Baccano!', color: SLICE_PALETTE[4], weight: 1 },
+  { id: 'def-6', label: 'Redline', color: SLICE_PALETTE[9], weight: 1 },
+];
+
+type SpinMode = 'classic' | 'elimination';
+
+interface SliceSegment {
+  entry: WheelEntry;
+  startDeg: number;
+  endDeg: number;
+  midDeg: number;
+}
+
+interface WheelPageProps {
+  profile: UserProfile | null;
+  yatoMode: boolean;
+  onShowToast: (text: string, type?: 'ok' | 'err') => void;
+  onOpenLinkAniList: () => void;
+}
+
+function readStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return {
+    x: cx + r * Math.cos(rad),
+    y: cy + r * Math.sin(rad),
+  };
+}
+
+function describeWedgePath(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const start = polarToCartesian(cx, cy, r, endDeg);
+  const end = polarToCartesian(cx, cy, r, startDeg);
+  const largeArcFlag = endDeg - startDeg <= 180 ? '0' : '1';
+  return [
+    `M ${cx} ${cy}`,
+    `L ${start.x.toFixed(2)} ${start.y.toFixed(2)}`,
+    `A ${r} ${r} 0 ${largeArcFlag} 0 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`,
+    'Z',
+  ].join(' ');
+}
+
+function parseSharedEntriesFromHash(): WheelEntry[] | null {
+  try {
+    const hash = window.location.hash;
+    const match = hash.match(/^#\/wheel\?(.*)$/);
+    if (!match) return null;
+    const params = new URLSearchParams(match[1]);
+    const encoded = params.get('items');
+    if (!encoded) return null;
+    const decoded = decodeURIComponent(escape(atob(encoded)));
+    const parsed = JSON.parse(decoded);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    return parsed
+      .filter((item): item is { l: string; w?: number; a?: number; c?: string } => Boolean(item?.l))
+      .slice(0, 60)
+      .map((item, idx) => ({
+        id: generateLocalId(),
+        label: String(item.l).slice(0, 120),
+        color: SLICE_PALETTE[idx % SLICE_PALETTE.length],
+        weight: Math.min(5, Math.max(1, Number(item.w ?? 1))),
+        anilist_id: item.a ? Number(item.a) : undefined,
+        cover_url: item.c ?? null,
+      }));
+  } catch {
+    return null;
+  }
+}
+
+export function WheelPage({
+  profile,
+  yatoMode,
+  onShowToast,
+  onOpenLinkAniList,
+}: WheelPageProps) {
+  const [entries, setEntries] = useState<WheelEntry[]>(() => {
+    const shared = parseSharedEntriesFromHash();
+    if (shared && shared.length > 0) return shared;
+    return readStored<WheelEntry[]>(WHEEL_ENTRIES_KEY, DEFAULT_WHEEL_ENTRIES);
+  });
+
+  const [ptwPool, setPtwPool] = useState<AniListAnimeEntry[]>(() =>
+    readStored<AniListAnimeEntry[]>(PTW_POOL_KEY, []),
+  );
+  const [ptwUsername, setPtwUsername] = useState<string>(
+    () => localStorage.getItem(PTW_USER_KEY) || profile?.anilist_username || '',
+  );
+  const [ptwSearch, setPtwSearch] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const [newEntryText, setNewEntryText] = useState('');
+  const [bulkMode, setBulkMode] = useState(false);
+  const [bulkText, setBulkText] = useState('');
+
+  const [spinMode, setSpinMode] = useState<SpinMode>('classic');
+  const [muted, setMuted] = useState(false);
+  const [rotation, setRotation] = useState(0);
+  const [isSpinning, setIsSpinning] = useState(false);
+  const [pointerTick, setPointerTick] = useState(false);
+  const [activePointerEntry, setActivePointerEntry] = useState<WheelEntry | null>(null);
+
+  const [resultModal, setResultModal] = useState<{
+    entry: WheelEntry;
+    kind: 'winner' | 'eliminated' | 'survivor';
+  } | null>(null);
+  const [history, setHistory] = useState<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(
+    [],
+  );
+  const [eliminatedEntries, setEliminatedEntries] = useState<WheelEntry[]>([]);
+
+  const rotationRef = useRef(0);
+  const animFrameRef = useRef<number | null>(null);
+  const pointerTimerRef = useRef<number | null>(null);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+
+  // Sync prefilled AniList username once profile loads
+  useEffect(() => {
+    if (!ptwUsername && profile?.anilist_username) {
+      setPtwUsername(profile.anilist_username);
+    }
+  }, [profile?.anilist_username, ptwUsername]);
+
+  // Persist entries & PTW pool to localStorage
+  useEffect(() => {
+    try {
+      localStorage.setItem(WHEEL_ENTRIES_KEY, JSON.stringify(entries));
+    } catch {
+      // ignore quota errors
+    }
+  }, [entries]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PTW_POOL_KEY, JSON.stringify(ptwPool));
+    } catch {
+      // ignore quota errors
+    }
+  }, [ptwPool]);
+
+  // Cleanup timers on unmount
+  useEffect(() => {
+    return () => {
+      if (animFrameRef.current !== null) cancelAnimationFrame(animFrameRef.current);
+      if (pointerTimerRef.current !== null) window.clearTimeout(pointerTimerRef.current);
+    };
+  }, []);
+
+  // Build angular slice segments respecting entry weights
+  const segments = useMemo<SliceSegment[]>(() => {
+    if (entries.length === 0) return [];
+    const totalWeight = entries.reduce((sum, e) => sum + Math.max(1, e.weight), 0);
+    let cursor = 0;
+    return entries.map((entry) => {
+      const span = (Math.max(1, entry.weight) / totalWeight) * 360;
+      const startDeg = cursor;
+      const endDeg = cursor + span;
+      cursor = endDeg;
+      return {
+        entry,
+        startDeg,
+        endDeg,
+        midDeg: (startDeg + endDeg) / 2,
+      };
+    });
+  }, [entries]);
+
+  const findSegmentAtRotation = useCallback(
+    (rotDeg: number): SliceSegment | null => {
+      if (segments.length === 0) return null;
+      const pointerLocalDeg = (((-rotDeg) % 360) + 360) % 360;
+      return (
+        segments.find((s) => pointerLocalDeg >= s.startDeg && pointerLocalDeg < s.endDeg) ??
+        segments[segments.length - 1]
+      );
+    },
+    [segments],
+  );
+
+  // Keep live pointer readout updated when idle
+  useEffect(() => {
+    if (!isSpinning) {
+      setActivePointerEntry(findSegmentAtRotation(rotationRef.current)?.entry ?? null);
+    }
+  }, [segments, isSpinning, findSegmentAtRotation]);
+
+  const triggerPointerBounce = () => {
+    setPointerTick(true);
+    if (pointerTimerRef.current !== null) window.clearTimeout(pointerTimerRef.current);
+    pointerTimerRef.current = window.setTimeout(() => setPointerTick(false), 90);
+  };
+
+  const handleSpin = useCallback(() => {
+    if (isSpinning || segments.length === 0) return;
+
+    if (segments.length === 1) {
+      const sole = segments[0].entry;
+      if (!mutedRef.current) playWinnerChime();
+      setResultModal({ entry: sole, kind: 'winner' });
+      return;
+    }
+
+    setResultModal(null);
+    setIsSpinning(true);
+
+    // Weighted random pick using crypto when available
+    const totalWeight = entries.reduce((sum, e) => sum + Math.max(1, e.weight), 0);
+    const randBuf = new Uint32Array(1);
+    crypto.getRandomValues(randBuf);
+    let targetWeight = (randBuf[0] / 0x100000000) * totalWeight;
+    let chosenSegment = segments[segments.length - 1];
+    for (const seg of segments) {
+      targetWeight -= Math.max(1, seg.entry.weight);
+      if (targetWeight <= 0) {
+        chosenSegment = seg;
+        break;
+      }
+    }
+
+    // Pick a landing angle comfortably inside the chosen slice (with thrilling occasional near-edge stops)
+    const span = chosenSegment.endDeg - chosenSegment.startDeg;
+    const edgeMargin = Math.min(span * 0.14, 3);
+    const offsetRand = Math.random();
+    const targetLocalDeg =
+      chosenSegment.startDeg + edgeMargin + offsetRand * Math.max(0.5, span - edgeMargin * 2);
+
+    const startRot = rotationRef.current;
+    const desiredMod = (((360 - targetLocalDeg) % 360) + 360) % 360;
+    const currentMod = ((startRot % 360) + 360) % 360;
+    const deltaMod = (((desiredMod - currentMod) % 360) + 360) % 360;
+    const extraTurns = 6 + Math.floor(Math.random() * 4); // 6–9 dramatic full rotations
+    const finalRot = startRot + extraTurns * 360 + deltaMod;
+
+    const durationMs = 5100 + Math.floor(Math.random() * 700);
+    const startTime = performance.now();
+    let lastSegmentId = findSegmentAtRotation(startRot)?.entry.id ?? null;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startTime) / durationMs);
+      // Quintic ease-out for long, nail-biting suspense at the end
+      const eased = 1 - Math.pow(1 - t, 4.4);
+      const currentRot = startRot + (finalRot - startRot) * eased;
+      rotationRef.current = currentRot;
+      setRotation(currentRot);
+
+      const segNow = findSegmentAtRotation(currentRot);
+      if (segNow && segNow.entry.id !== lastSegmentId) {
+        lastSegmentId = segNow.entry.id;
+        setActivePointerEntry(segNow.entry);
+        triggerPointerBounce();
+        if (!mutedRef.current) {
+          playWheelTick(1 - t);
+        }
+      }
+
+      if (t < 1) {
+        animFrameRef.current = requestAnimationFrame(step);
+      } else {
+        setIsSpinning(false);
+        const landed = chosenSegment.entry;
+        setActivePointerEntry(landed);
+
+        if (spinMode === 'elimination' && entries.length > 2) {
+          if (!mutedRef.current) playEliminateSound();
+          setEntries((prev) => prev.filter((e) => e.id !== landed.id));
+          setEliminatedEntries((prev) => [landed, ...prev]);
+          setHistory((prev) => [{ entry: landed, kind: 'eliminated' as const }, ...prev].slice(0, 12));
+          setResultModal({ entry: landed, kind: 'eliminated' });
+        } else if (spinMode === 'elimination' && entries.length === 2) {
+          // Knock out the landed one — the remaining entry is the Last One Standing!
+          const survivor = entries.find((e) => e.id !== landed.id) ?? landed;
+          if (!mutedRef.current) playWinnerChime();
+          setEntries([survivor]);
+          setEliminatedEntries((prev) => [landed, ...prev]);
+          setHistory((prev) =>
+            [
+              { entry: survivor, kind: 'winner' as const },
+              { entry: landed, kind: 'eliminated' as const },
+              ...prev,
+            ].slice(0, 12),
+          );
+          setResultModal({ entry: survivor, kind: 'survivor' });
+        } else {
+          if (!mutedRef.current) playWinnerChime();
+          setHistory((prev) => [{ entry: landed, kind: 'winner' as const }, ...prev].slice(0, 12));
+          setResultModal({ entry: landed, kind: 'winner' });
+        }
+      }
+    };
+
+    animFrameRef.current = requestAnimationFrame(step);
+  }, [isSpinning, segments, entries, findSegmentAtRotation, spinMode]);
+
+  // Press Space to spin when not typing in an input/textarea
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || importOpen || resultModal) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      e.preventDefault();
+      handleSpin();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSpin, importOpen, resultModal]);
+
+  const handleAddEntry = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const text = newEntryText.trim();
+    if (!text) return;
+
+    // Support pasting multiple lines directly into single input too
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    setEntries((prev) => [
+      ...prev,
+      ...lines.map((line, i) => ({
+        id: generateLocalId(),
+        label: line.slice(0, 120),
+        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
+        weight: 1,
+      })),
+    ]);
+    setNewEntryText('');
+  };
+
+  const handleApplyBulkAdd = () => {
+    const lines = bulkText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (lines.length === 0) {
+      setBulkMode(false);
+      return;
+    }
+    setEntries((prev) => [
+      ...prev,
+      ...lines.map((line, i) => ({
+        id: generateLocalId(),
+        label: line.slice(0, 120),
+        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
+        weight: 1,
+      })),
+    ]);
+    setBulkText('');
+    setBulkMode(false);
+    onShowToast(`Added ${lines.length} ${lines.length === 1 ? 'entry' : 'entries'} to The Wheel`);
+  };
+
+  const handleRemoveEntry = (id: string) => {
+    if (isSpinning) return;
+    setEntries((prev) => prev.filter((e) => e.id !== id));
+  };
+
+  const handleCycleWeight = (id: string) => {
+    if (isSpinning) return;
+    setEntries((prev) =>
+      prev.map((e) => (e.id === id ? { ...e, weight: e.weight >= 3 ? 1 : e.weight + 1 } : e)),
+    );
+  };
+
+  const handleCycleColor = (id: string) => {
+    if (isSpinning) return;
+    setEntries((prev) =>
+      prev.map((e) => {
+        if (e.id !== id) return e;
+        const idx = SLICE_PALETTE.indexOf(e.color);
+        return { ...e, color: SLICE_PALETTE[(idx + 1) % SLICE_PALETTE.length] };
+      }),
+    );
+  };
+
+  const handleShuffle = () => {
+    if (isSpinning || entries.length < 2) return;
+    setEntries((prev) => {
+      const next = [...prev];
+      for (let i = next.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [next[i], next[j]] = [next[j], next[i]];
+      }
+      return next;
+    });
+  };
+
+  const handleClearEntries = () => {
+    if (isSpinning) return;
+    setEntries([]);
+    setEliminatedEntries([]);
+  };
+
+  const handleRestoreEliminated = () => {
+    if (isSpinning || eliminatedEntries.length === 0) return;
+    setEntries((prev) => [...prev, ...eliminatedEntries]);
+    setEliminatedEntries([]);
+    onShowToast('Restored eliminated entries to The Wheel');
+  };
+
+  const handleShareWheel = async () => {
+    if (entries.length === 0) {
+      onShowToast('Add at least one entry before sharing.', 'err');
+      return;
+    }
+    try {
+      const compact = entries.map((e) => ({
+        l: e.label,
+        ...(e.weight > 1 ? { w: e.weight } : {}),
+        ...(e.anilist_id ? { a: e.anilist_id } : {}),
+        ...(e.cover_url ? { c: e.cover_url } : {}),
+      }));
+      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(compact))));
+      const baseUrl = `${window.location.origin}${window.location.pathname}`;
+      const shareUrl = `${baseUrl}#/wheel?items=${encodeURIComponent(encoded)}`;
+      await navigator.clipboard.writeText(shareUrl);
+      onShowToast('Copied shareable Wheel link!');
+    } catch {
+      onShowToast('Could not copy Wheel link.', 'err');
+    }
+  };
+
+  // Plan to Watch Pool helpers
+  const onWheelAniListIds = useMemo(
+    () => new Set(entries.map((e) => e.anilist_id).filter((id): id is number => Boolean(id))),
+    [entries],
+  );
+  const onWheelLabels = useMemo(
+    () => new Set(entries.map((e) => e.label.trim().toLowerCase())),
+    [entries],
+  );
+
+  const isAnimeOnWheel = useCallback(
+    (anime: AniListAnimeEntry) =>
+      (anime.anilist_id > 0 && onWheelAniListIds.has(anime.anilist_id)) ||
+      onWheelLabels.has(anime.title.trim().toLowerCase()),
+    [onWheelAniListIds, onWheelLabels],
+  );
+
+  const handleToggleAnimeOnWheel = (anime: AniListAnimeEntry) => {
+    if (isSpinning) return;
+    if (isAnimeOnWheel(anime)) {
+      setEntries((prev) =>
+        prev.filter(
+          (e) =>
+            !(
+              (anime.anilist_id > 0 && e.anilist_id === anime.anilist_id) ||
+              e.label.trim().toLowerCase() === anime.title.trim().toLowerCase()
+            ),
+        ),
+      );
+    } else {
+      setEntries((prev) => [
+        ...prev,
+        {
+          id: generateLocalId(),
+          label: anime.title,
+          color: SLICE_PALETTE[prev.length % SLICE_PALETTE.length],
+          weight: 1,
+          anilist_id: anime.anilist_id,
+          cover_url: anime.cover_url,
+        },
+      ]);
+    }
+  };
+
+  const handleAddRandomFromPool = (count = 3) => {
+    if (isSpinning) return;
+    const available = ptwPool.filter((a) => !isAnimeOnWheel(a));
+    if (available.length === 0) {
+      onShowToast('All shows from your Plan to Watch pool are already on The Wheel!', 'err');
+      return;
+    }
+    const shuffled = [...available].sort(() => Math.random() - 0.5);
+    const picked = shuffled.slice(0, count);
+    setEntries((prev) => [
+      ...prev,
+      ...picked.map((anime, i) => ({
+        id: generateLocalId(),
+        label: anime.title,
+        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
+        weight: 1,
+        anilist_id: anime.anilist_id,
+        cover_url: anime.cover_url,
+      })),
+    ]);
+    onShowToast(`Tossed ${picked.length} random Plan to Watch shows onto The Wheel!`);
+  };
+
+  const handleImportPlanning = async (options: { useMe?: boolean; sample?: boolean }) => {
+    setImportLoading(true);
+    setImportError(null);
+    try {
+      let fetched: AniListAnimeEntry[];
+      if (options.sample) {
+        fetched = SAMPLE_ANIME_ENTRIES;
+      } else if (options.useMe) {
+        fetched = await fetchAniListAnimeList({ useMe: true, status: 'planning' });
+      } else {
+        if (!ptwUsername.trim()) {
+          setImportError('Enter an AniList username first.');
+          setImportLoading(false);
+          return;
+        }
+        fetched = await fetchAniListAnimeList({
+          username: ptwUsername.trim(),
+          status: 'planning',
+        });
+        localStorage.setItem(PTW_USER_KEY, ptwUsername.trim());
+      }
+
+      if (fetched.length === 0) {
+        setImportError('No "Plan to Watch" anime found for that AniList account.');
+        return;
+      }
+
+      setPtwPool(fetched);
+      setImportOpen(false);
+      onShowToast(`Imported ${fetched.length} Plan to Watch shows!`);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Failed to import from AniList.');
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const filteredPtwPool = useMemo(() => {
+    const q = ptwSearch.trim().toLowerCase();
+    if (!q) return ptwPool;
+    return ptwPool.filter((a) => a.title.toLowerCase().includes(q));
+  }, [ptwPool, ptwSearch]);
+
+  // SVG constants
+  const size = 480;
+  const cx = size / 2;
+  const cy = size / 2;
+  const radius = 216;
+  const totalSlices = segments.length;
+  const sliceFontSize = totalSlices <= 6 ? 15 : totalSlices <= 12 ? 12.5 : totalSlices <= 18 ? 10.5 : 9;
+  const maxChars = totalSlices <= 6 ? 20 : totalSlices <= 12 ? 18 : 15;
+
+  return (
+    <div className="space-y-3">
+      {/* Page Title Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-2xl font-extrabold tracking-tight text-slate-100 sm:text-[28px]"
+          >
+            The Wheel
+          </h2>
+          <span className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-0.5 font-mono text-xs text-slate-400">
+            {entries.length} {entries.length === 1 ? 'slice' : 'slices'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Classic vs Elimination Mode */}
+          <div className="flex items-center gap-1 rounded-xl border border-white/[0.08] bg-[#0c1018]/90 p-1">
+            <button
+              type="button"
+              disabled={isSpinning}
+              onClick={() => setSpinMode('classic')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                spinMode === 'classic'
+                  ? 'accent-tab-active'
+                  : 'border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" />
+              Classic
+            </button>
+            <button
+              type="button"
+              disabled={isSpinning}
+              onClick={() => setSpinMode('elimination')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                spinMode === 'elimination'
+                  ? 'border-rose-400/40 bg-rose-500/15 text-rose-100 shadow-[0_0_16px_-6px_rgba(244,63,94,0.55)]'
+                  : 'border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+              title="Eliminate each landed pick until only one survivor remains!"
+            >
+              <Skull className="h-3.5 w-3.5" />
+              Elimination
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3 py-2 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.08]"
+            title={muted ? 'Unmute wheel sounds' : 'Mute wheel sounds'}
+          >
+            {muted ? (
+              <VolumeX className="h-4 w-4 text-slate-400" />
+            ) : (
+              <Volume2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+            )}
+            <span className="hidden sm:inline">{muted ? 'Muted' : 'Sound'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShareWheel}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.08]"
+          >
+            <Share2 className="h-3.5 w-3.5" style={{ color: 'var(--sl-accent-soft)' }} />
+            Copy Wheel Link
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-Column Hub: Left Entries | Center Wheel Stage | Right Plan to Watch Pool */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        {/* LEFT PANEL: Custom Plain-Text Entries & Spin History */}
+        <section className="silver-top-hairline order-2 flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-3.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:order-1 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[310px] xl:shrink-0 2xl:w-[340px]">
+          <div className="mb-2.5 flex items-center justify-between">
+            <h3
+              className="text-xs font-bold uppercase tracking-[0.12em] text-slate-300"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Suggestions
+            </h3>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setBulkMode((b) => !b)}
+                className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                  bulkMode
+                    ? 'accent-chip-active border'
+                    : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100'
+                }`}
+                title="Paste multiple suggestions at once (one per line)"
+              >
+                <ListPlus className="h-3.5 w-3.5" />
+                Bulk
+              </button>
+              <button
+                type="button"
+                disabled={isSpinning || entries.length < 2}
+                onClick={handleShuffle}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-white/[0.06] hover:text-white disabled:opacity-30"
+                title="Shuffle slices"
+              >
+                <Shuffle className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={isSpinning || entries.length === 0}
+                onClick={handleClearEntries}
+                className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-30"
+                title="Clear all slices"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Add Input or Bulk Paste Box */}
+          {bulkMode ? (
+            <div className="mb-3 space-y-2">
+              <textarea
+                rows={4}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={'Paste suggestions (one per line)...\nCowboy Bebop\nPing Pong the Animation\nMovie Night'}
+                className="w-full resize-none rounded-xl border border-white/[0.1] bg-[#06080d] p-2.5 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-sky-300/45"
+              />
+              <div className="flex justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBulkMode(false)}
+                  className="rounded-lg px-2.5 py-1 text-xs text-slate-400 hover:text-white"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyBulkAdd}
+                  className="btn-silver rounded-lg px-3 py-1 text-xs font-semibold"
+                >
+                  Add All
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleAddEntry} className="mb-3 flex gap-1.5">
+              <input
+                type="text"
+                value={newEntryText}
+                onChange={(e) => setNewEntryText(e.target.value)}
+                placeholder="Add any suggestion..."
+                disabled={isSpinning}
+                className="min-w-0 flex-1 rounded-xl border border-white/[0.09] bg-[#06080d] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/30"
+              />
+              <button
+                type="submit"
+                disabled={isSpinning || !newEntryText.trim()}
+                className="btn-silver inline-flex shrink-0 items-center justify-center rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-40"
+                title="Add to The Wheel"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </form>
+          )}
+
+          {/* Active Entries List */}
+          <div className="flex-1 space-y-1.5 overflow-y-auto overscroll-y-contain pr-0.5">
+            {entries.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 bg-white/[0.02] px-3 py-6 text-center text-xs text-slate-500">
+                Type custom suggestions above or click anime in your{' '}
+                <span className="text-slate-300">Plan to Watch</span> pool on the right!
+              </div>
+            ) : (
+              entries.map((entry) => {
+                const isUnderPointer = activePointerEntry?.id === entry.id;
+                return (
+                  <div
+                    key={entry.id}
+                    className={`group flex items-center gap-2 rounded-xl border px-2.5 py-1.5 transition ${
+                      isUnderPointer && isSpinning
+                        ? 'border-white/30 bg-white/[0.09]'
+                        : 'border-white/[0.06] bg-white/[0.025] hover:border-white/15 hover:bg-white/[0.05]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleCycleColor(entry.id)}
+                      disabled={isSpinning}
+                      className="h-3.5 w-3.5 shrink-0 rounded-full ring-1 ring-white/25 transition hover:scale-125"
+                      style={{ backgroundColor: entry.color }}
+                      title="Click to change slice color"
+                    />
+                    {entry.cover_url && (
+                      <img
+                        src={entry.cover_url}
+                        alt=""
+                        className="h-7 w-5 shrink-0 rounded object-cover ring-1 ring-white/10"
+                      />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-100">
+                      {entry.label}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSpinning}
+                      onClick={() => handleCycleWeight(entry.id)}
+                      className={`shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold transition ${
+                        entry.weight > 1
+                          ? 'accent-chip-active border'
+                          : 'text-slate-500 hover:bg-white/[0.08] hover:text-slate-200'
+                      }`}
+                      title="Click to adjust slice weight (1x / 2x / 3x)"
+                    >
+                      {entry.weight}×
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSpinning}
+                      onClick={() => handleRemoveEntry(entry.id)}
+                      className="shrink-0 rounded-md p-1 text-slate-500 transition hover:bg-rose-500/15 hover:text-rose-400 disabled:opacity-30"
+                      title="Remove slice"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Eliminated / Restore Footer */}
+          {eliminatedEntries.length > 0 && (
+            <div className="mt-3 border-t border-white/[0.07] pt-2.5">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-rose-300/90">
+                  Eliminated ({eliminatedEntries.length})
+                </span>
+                <button
+                  type="button"
+                  disabled={isSpinning}
+                  onClick={handleRestoreEliminated}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-300 transition hover:text-white"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Restore All
+                </button>
+              </div>
+              <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto">
+                {eliminatedEntries.map((el) => (
+                  <span
+                    key={el.id}
+                    className="max-w-[140px] truncate rounded-md border border-rose-500/20 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-200/75 line-through"
+                  >
+                    {el.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Recent Winners Strip */}
+          {history.length > 0 && eliminatedEntries.length === 0 && (
+            <div className="mt-3 border-t border-white/[0.07] pt-2.5">
+              <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Recent Spins
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {history.slice(0, 5).map((h, i) => (
+                  <span
+                    key={`${h.entry.id}-${i}`}
+                    className="max-w-[140px] truncate rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11px] text-slate-300"
+                  >
+                    {h.entry.label}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* CENTER STAGE: THE WHEEL */}
+        <section className="silver-top-hairline order-1 flex min-w-0 flex-1 flex-col items-center justify-center rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 px-4 py-6 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:order-2">
+          {/* Live Ticker Readout above the pointer */}
+          <div className="mb-4 flex h-10 items-center justify-center">
+            {activePointerEntry ? (
+              <div
+                className="inline-flex max-w-sm items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-bold text-white shadow-lg transition-colors duration-150"
+                style={{
+                  borderColor: isSpinning ? activePointerEntry.color : 'rgba(255,255,255,0.12)',
+                  backgroundColor: isSpinning
+                    ? `color-mix(in srgb, ${activePointerEntry.color} 22%, #0b0e16)`
+                    : 'rgba(255,255,255,0.04)',
+                }}
+              >
+                <span
+                  className="h-2.5 w-2.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: activePointerEntry.color }}
+                />
+                <span className="truncate">{activePointerEntry.label}</span>
+              </div>
+            ) : (
+              <span className="text-xs text-slate-500">Add entries to spin The Wheel</span>
+            )}
+          </div>
+
+          {/* Interactive SVG Wheel Container */}
+          <div className="relative flex w-full max-w-[470px] items-center justify-center">
+            {/* Ambient halo behind wheel */}
+            <div
+              className="pointer-events-none absolute inset-6 rounded-full opacity-55 blur-3xl transition-colors duration-700"
+              style={{
+                background:
+                  'radial-gradient(circle, var(--sl-accent-glow) 0%, transparent 70%)',
+              }}
+            />
+
+            {/* Top Mechanical Flapper Pointer (12 o'clock) */}
+            <div
+              className="pointer-events-none absolute -top-2.5 left-1/2 z-30 -translate-x-1/2 origin-top transition-transform duration-75"
+              style={{
+                transform: `translateX(-50%) rotate(${pointerTick ? '-20deg' : '0deg'})`,
+              }}
+            >
+              <svg width="38" height="46" viewBox="0 0 38 46" fill="none">
+                <path
+                  d="M19 44 L4 11 C2.5 7 5.5 2 10 2 L28 2 C32.5 2 35.5 7 34 11 Z"
+                  fill={yatoMode ? '#ef4444' : '#f1f5f9'}
+                  stroke="#06080d"
+                  strokeWidth="2.5"
+                />
+                <circle cx="19" cy="12" r="4" fill="#06080d" />
+              </svg>
+            </div>
+
+            {/* SVG Wheel */}
+            <svg
+              viewBox={`0 0 ${size} ${size}`}
+              className="relative z-10 h-auto w-full select-none drop-shadow-[0_24px_50px_rgba(0,0,0,0.85)]"
+            >
+              <defs>
+                <radialGradient id="wheel-bezel-grad" cx="50%" cy="30%" r="70%">
+                  <stop offset="0%" stopColor="#334155" />
+                  <stop offset="55%" stopColor="#0f172a" />
+                  <stop offset="100%" stopColor="#020617" />
+                </radialGradient>
+                <radialGradient id="wheel-sheen" cx="35%" cy="25%" r="70%">
+                  <stop offset="0%" stopColor="rgba(255,255,255,0.16)" />
+                  <stop offset="55%" stopColor="rgba(255,255,255,0.0)" />
+                  <stop offset="100%" stopColor="rgba(0,0,0,0.3)" />
+                </radialGradient>
+              </defs>
+
+              {/* Outer Metallic Obsidian Bezel */}
+              <circle
+                cx={cx}
+                cy={cy}
+                r={radius + 16}
+                fill="url(#wheel-bezel-grad)"
+                stroke="var(--sl-accent-border)"
+                strokeWidth="2.5"
+              />
+              <circle
+                cx={cx}
+                cy={cy}
+                r={radius + 6}
+                fill="none"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="1.5"
+              />
+
+              {/* Rotating Wheel Group */}
+              <g
+                style={{
+                  transform: `rotate(${rotation}deg)`,
+                  transformOrigin: `${cx}px ${cy}px`,
+                }}
+              >
+                {segments.length === 0 ? (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r={radius}
+                    fill="#111622"
+                    stroke="rgba(255,255,255,0.08)"
+                    strokeWidth="2"
+                  />
+                ) : segments.length === 1 ? (
+                  <g>
+                    <circle cx={cx} cy={cy} r={radius} fill={segments[0].entry.color} />
+                    <text
+                      x={cx}
+                      y={cy - radius * 0.45}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="18"
+                      fontWeight="800"
+                      style={{
+                        fontFamily: 'var(--font-display)',
+                        textShadow: '0 2px 6px rgba(0,0,0,0.75)',
+                      }}
+                    >
+                      {segments[0].entry.label.slice(0, 22)}
+                    </text>
+                  </g>
+                ) : (
+                  segments.map((seg) => {
+                    const label =
+                      seg.entry.label.length > maxChars
+                        ? `${seg.entry.label.slice(0, maxChars - 1)}…`
+                        : seg.entry.label;
+                    const pegPos = polarToCartesian(cx, cy, radius - 5, seg.startDeg);
+                    return (
+                      <g key={seg.entry.id}>
+                        <path
+                          d={describeWedgePath(cx, cy, radius, seg.startDeg, seg.endDeg)}
+                          fill={seg.entry.color}
+                          stroke="rgba(6, 8, 13, 0.72)"
+                          strokeWidth="2"
+                        />
+                        <text
+                          x={cx + radius * 0.6}
+                          y={cy}
+                          fill="#f8fafc"
+                          fontSize={sliceFontSize}
+                          fontWeight="700"
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          transform={`rotate(${seg.midDeg - 90}, ${cx}, ${cy})`}
+                          style={{
+                            fontFamily: 'var(--font-display)',
+                            textShadow: '0 1px 4px rgba(0,0,0,0.85)',
+                          }}
+                        >
+                          {label}
+                        </text>
+                        {/* Rim Peg */}
+                        <circle
+                          cx={pegPos.x}
+                          cy={pegPos.y}
+                          r="3.2"
+                          fill="#f8fafc"
+                          stroke="#06080d"
+                          strokeWidth="1.2"
+                        />
+                      </g>
+                    );
+                  })
+                )}
+
+                {/* Subtle glass shading over slices */}
+                <circle
+                  cx={cx}
+                  cy={cy}
+                  r={radius}
+                  fill="url(#wheel-sheen)"
+                  pointerEvents="none"
+                />
+              </g>
+            </svg>
+
+            {/* Clickable Center Hub Button */}
+            <button
+              type="button"
+              onClick={handleSpin}
+              disabled={isSpinning || entries.length === 0}
+              className="absolute top-1/2 left-1/2 z-20 flex h-[76px] w-[76px] -translate-x-1/2 -translate-y-1/2 flex-col items-center justify-center rounded-full border-2 bg-[#090c14] shadow-[0_0_30px_rgba(0,0,0,0.9)] transition hover:scale-105 active:scale-95 disabled:cursor-not-allowed disabled:opacity-60"
+              style={{
+                borderColor: 'var(--sl-accent)',
+                boxShadow: '0 0 26px -4px var(--sl-accent-glow), inset 0 1px 0 rgba(255,255,255,0.22)',
+              }}
+              title="Spin The Wheel (Space)"
+            >
+              <span
+                style={{ fontFamily: 'var(--font-brush-jp)', color: 'var(--sl-accent-soft)' }}
+                className="text-2xl leading-none font-bold"
+              >
+                {yatoMode ? '夜' : '銀'}
+              </span>
+              <span className="mt-0.5 font-mono text-[9px] font-bold tracking-[0.2em] text-slate-300">
+                SPIN
+              </span>
+            </button>
+          </div>
+
+          {/* Primary Spin CTA & Shortcut Hint */}
+          <div className="mt-5 flex flex-col items-center gap-2">
+            <button
+              type="button"
+              onClick={handleSpin}
+              disabled={isSpinning || entries.length === 0}
+              className="btn-silver inline-flex items-center gap-2.5 rounded-xl px-8 py-3 text-base font-extrabold tracking-tight transition active:scale-[0.98] disabled:opacity-45"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              <Sparkles className={`h-4 w-4 ${isSpinning ? 'animate-spin' : ''}`} />
+              {isSpinning
+                ? 'Spinning The Wheel...'
+                : spinMode === 'elimination'
+                  ? 'Spin to Eliminate'
+                  : 'Spin The Wheel'}
+            </button>
+            <p className="font-mono text-[11px] text-slate-500">
+              Press <kbd className="rounded border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-slate-300">Space</kbd> or click the center seal
+            </p>
+          </div>
+        </section>
+
+        {/* RIGHT SIDEBAR: Plan to Watch Pool (matches sticky 3-column Unranked Pool) */}
+        <aside className="silver-top-hairline order-3 flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-2.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[414px] xl:shrink-0">
+          <div className="mb-2 flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 pb-2">
+            <div className="flex items-center gap-2">
+              <h3
+                className="text-xs font-bold uppercase tracking-[0.12em] text-slate-300"
+                style={{ fontFamily: 'var(--font-display)' }}
+              >
+                Plan to Watch Pool
+              </h3>
+              <span
+                className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                style={{
+                  borderColor: 'var(--sl-accent-border)',
+                  backgroundColor: 'var(--sl-accent-bg)',
+                  color: 'var(--sl-accent-soft)',
+                }}
+              >
+                {ptwPool.length}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {ptwPool.length > 0 && (
+                <button
+                  type="button"
+                  disabled={isSpinning}
+                  onClick={() => handleAddRandomFromPool(3)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.09] disabled:opacity-40"
+                  title="Add 3 random Plan to Watch shows to The Wheel"
+                >
+                  <Dices className="h-3 w-3" style={{ color: 'var(--sl-accent-soft)' }} />
+                  +3
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="btn-silver inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
+              >
+                <Download className="h-3 w-3" />
+                Import
+              </button>
+            </div>
+          </div>
+
+          {ptwPool.length > 0 && (
+            <div className="relative mb-2 shrink-0 px-1">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                value={ptwSearch}
+                onChange={(e) => setPtwSearch(e.target.value)}
+                placeholder="Filter Plan to Watch..."
+                className="w-full rounded-xl border border-white/[0.08] bg-[#06080d] py-1.5 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-white/25"
+              />
+            </div>
+          )}
+
+          <div className="flex-1 overflow-y-auto overscroll-y-contain">
+            {ptwPool.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+                <p className="text-sm font-semibold text-slate-200">No Plan to Watch shows loaded</p>
+                <p className="mt-1 max-w-[260px] text-xs text-slate-400">
+                  Import your AniList <span className="text-slate-200">Planning</span> list here, then click any poster to toss it onto The Wheel.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="btn-silver mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Import Plan to Watch
+                </button>
+              </div>
+            ) : filteredPtwPool.length === 0 ? (
+              <p className="py-10 text-center text-xs text-slate-500">
+                No Plan to Watch anime match &ldquo;{ptwSearch}&rdquo;.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-2.5 p-2.5">
+                {filteredPtwPool.map((anime) => {
+                  const active = isAnimeOnWheel(anime);
+                  return (
+                    <button
+                      type="button"
+                      key={anime.anilist_id}
+                      disabled={isSpinning}
+                      onClick={() => handleToggleAnimeOnWheel(anime)}
+                      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 overflow-hidden rounded-xl border bg-[#111520] text-left sm:h-[154px] sm:w-[112px] ${
+                        active ? 'ring-2' : 'border-white/[0.11]'
+                      }`}
+                      style={
+                        {
+                          '--card-glow': 'var(--sl-accent-soft)',
+                          ...(active
+                            ? {
+                                borderColor: 'var(--sl-accent)',
+                                boxShadow: '0 0 18px -4px var(--sl-accent-glow)',
+                              }
+                            : {}),
+                        } as React.CSSProperties
+                      }
+                      title={active ? `Remove "${anime.title}" from The Wheel` : `Add "${anime.title}" to The Wheel`}
+                    >
+                      {anime.cover_url ? (
+                        <img
+                          src={anime.cover_url}
+                          alt={anime.title}
+                          loading="lazy"
+                          decoding="async"
+                          className={`h-full w-full object-cover select-none transition ${
+                            active ? 'brightness-90' : ''
+                          }`}
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
+                          {anime.title}
+                        </div>
+                      )}
+
+                      {/* Status Badge: On Wheel vs Add Hover */}
+                      {active ? (
+                        <div
+                          className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
+                          style={{ backgroundColor: 'var(--sl-accent-soft)' }}
+                        >
+                          <Check className="h-2.5 w-2.5 stroke-[3]" />
+                          ON
+                        </div>
+                      ) : (
+                        <div className="absolute top-1.5 right-1.5 hidden rounded-md border border-white/15 bg-[#080a10]/90 p-1 text-slate-100 group-hover:block">
+                          <Plus className="h-3 w-3" />
+                        </div>
+                      )}
+
+                      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/80 to-transparent px-2 pt-7 pb-2">
+                        <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+                          {anime.title}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Plan to Watch Importer Modal */}
+      {importOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setImportOpen(false)}
+        >
+          <div
+            className="silver-top-hairline relative w-full max-w-md rounded-2xl border border-white/[0.12] bg-[#0b0e16] p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setImportOpen(false)}
+              className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <h3
+              className="text-xl font-extrabold text-white"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Import Plan to Watch
+            </h3>
+            <p className="mt-1 text-sm text-slate-400">
+              Loads anime with <strong className="text-slate-200">Planning</strong> status from AniList into your sidebar pool.
+            </p>
+
+            {importError && (
+              <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+                {importError}
+              </div>
+            )}
+
+            {/* One-Click Linked AniList Account */}
+            <div className="mt-4">
+              {profile?.anilist_username && isSupabaseConfigured ? (
+                <button
+                  type="button"
+                  disabled={importLoading}
+                  onClick={() => handleImportPlanning({ useMe: true })}
+                  className="accent-tab-active flex w-full items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {importLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <User className="h-4 w-4" />
+                  )}
+                  Import My Plan to Watch ({profile.anilist_username})
+                </button>
+              ) : (
+                isSupabaseConfigured && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImportOpen(false);
+                      onOpenLinkAniList();
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-white/15 px-4 py-2.5 text-xs font-medium text-slate-300 transition hover:border-white/30 hover:text-white"
+                  >
+                    Connect your AniList account for 1-click import
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Public AniList Username Form */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleImportPlanning({});
+              }}
+              className="mt-4 space-y-2.5 border-t border-white/[0.08] pt-4"
+            >
+              <label className="block text-xs font-medium text-slate-400">
+                Or import any public AniList username
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={ptwUsername}
+                  onChange={(e) => setPtwUsername(e.target.value)}
+                  placeholder="AniList username..."
+                  className="min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-[#06080d] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none focus:border-white/30"
+                />
+                <button
+                  type="submit"
+                  disabled={importLoading}
+                  className="btn-silver inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-bold disabled:opacity-50"
+                >
+                  {importLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  Load
+                </button>
+              </div>
+            </form>
+
+            <div className="mt-4 border-t border-white/[0.08] pt-3">
+              <button
+                type="button"
+                disabled={importLoading}
+                onClick={() => handleImportPlanning({ sample: true })}
+                className="w-full rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2 text-xs font-medium text-slate-300 transition hover:bg-white/[0.07] hover:text-white"
+              >
+                Load Sample Anime Pack
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Winner / Elimination Result Modal */}
+      {resultModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setResultModal(null)}
+        >
+          <div
+            className="silver-top-hairline relative w-full max-w-md rounded-2xl border border-white/[0.14] bg-[#0b0e16] p-6 text-center shadow-[0_32px_80px_-16px_rgba(0,0,0,0.96)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => setResultModal(null)}
+              className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-mono text-[11px] font-bold uppercase tracking-widest"
+              style={
+                resultModal.kind === 'eliminated'
+                  ? {
+                      borderColor: 'rgba(244, 63, 94, 0.4)',
+                      backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                      color: '#fda4af',
+                    }
+                  : {
+                      borderColor: 'var(--sl-accent-border)',
+                      backgroundColor: 'var(--sl-accent-bg)',
+                      color: 'var(--sl-accent-soft)',
+                    }
+              }
+            >
+              {resultModal.kind === 'eliminated' ? (
+                <>
+                  <Skull className="h-3.5 w-3.5" />
+                  Eliminated
+                </>
+              ) : resultModal.kind === 'survivor' ? (
+                <>
+                  <Trophy className="h-3.5 w-3.5" />
+                  Last One Standing
+                </>
+              ) : (
+                <>
+                  <Trophy className="h-3.5 w-3.5" />
+                  The Wheel Has Spoken
+                </>
+              )}
+            </div>
+
+            {resultModal.entry.cover_url ? (
+              <div
+                className="mx-auto mt-2 h-[230px] w-[164px] overflow-hidden rounded-xl border-2 shadow-2xl"
+                style={{
+                  borderColor:
+                    resultModal.kind === 'eliminated' ? '#fb7185' : resultModal.entry.color,
+                  boxShadow:
+                    resultModal.kind === 'eliminated'
+                      ? '0 20px 44px -10px rgba(0,0,0,0.95), 0 0 28px -4px rgba(244,63,94,0.55)'
+                      : `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 32px -4px ${resultModal.entry.color}`,
+                }}
+              >
+                <img
+                  src={resultModal.entry.cover_url}
+                  alt={resultModal.entry.label}
+                  className={`h-full w-full object-cover ${
+                    resultModal.kind === 'eliminated' ? 'grayscale-[45%]' : ''
+                  }`}
+                />
+              </div>
+            ) : (
+              <div
+                className="mx-auto mt-3 flex h-24 w-24 items-center justify-center rounded-2xl border-2 shadow-xl"
+                style={{
+                  backgroundColor: `color-mix(in srgb, ${resultModal.entry.color} 28%, #0b0e16)`,
+                  borderColor: resultModal.entry.color,
+                  boxShadow: `0 0 32px -6px ${resultModal.entry.color}`,
+                }}
+              >
+                <span
+                  style={{ fontFamily: 'var(--font-brush-jp)' }}
+                  className="text-4xl font-bold text-white"
+                >
+                  {resultModal.kind === 'eliminated' ? '斬' : '決'}
+                </span>
+              </div>
+            )}
+
+            <h3
+              className="mt-4 text-2xl font-extrabold leading-tight text-white"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              {resultModal.entry.label}
+            </h3>
+
+            {resultModal.entry.anilist_id && resultModal.entry.anilist_id > 0 && (
+              <a
+                href={`https://anilist.co/anime/${resultModal.entry.anilist_id}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium hover:underline"
+                style={{ color: 'var(--sl-accent-soft)' }}
+              >
+                View on AniList
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+
+            <div className="mt-6 flex flex-wrap justify-center gap-2">
+              {resultModal.kind === 'winner' && entries.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleRemoveEntry(resultModal.entry.id);
+                    setResultModal(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/12 px-4 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/20"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Remove Winner
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setResultModal(null);
+                  if (entries.length > 1) {
+                    window.setTimeout(() => handleSpin(), 60);
+                  }
+                }}
+                disabled={entries.length <= 1}
+                className="btn-silver inline-flex items-center gap-1.5 rounded-xl px-5 py-2 text-xs font-bold transition disabled:opacity-40"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                {resultModal.kind === 'eliminated' ? 'Next Spin' : 'Spin Again'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setResultModal(null)}
+                className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-white/[0.09] hover:text-white"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -9,12 +9,13 @@ import {
   Link2,
   Cloud,
   HardDrive,
+  Disc3,
 } from 'lucide-react';
-import type { ListMode, PresenceMember, TierList, UserProfile } from '../types';
+import type { AppTab, ListMode, PresenceMember, TierList, UserProfile } from '../types';
 
 interface HeaderProps {
-  activeMode: ListMode;
-  onModeChange: (mode: ListMode) => void;
+  activeTab: AppTab;
+  onTabChange: (tab: AppTab) => void;
   lists: TierList[];
   activeList: TierList | null;
   onSelectList: (listId: string) => void;
@@ -32,8 +33,8 @@ interface HeaderProps {
 }
 
 export function Header({
-  activeMode,
-  onModeChange,
+  activeTab,
+  onTabChange,
   lists,
   activeList,
   onSelectList,
@@ -70,7 +71,8 @@ export function Header({
     };
   }, [menuOpen]);
 
-  const modeLists = lists.filter((l) => l.mode === activeMode);
+  const isWheelTab = activeTab === 'wheel';
+  const modeLists = isWheelTab ? [] : lists.filter((l) => l.mode === activeTab);
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#06080d]/88 backdrop-blur-xl">
@@ -141,9 +143,9 @@ export function Header({
         {/* Mode Tabs */}
         <nav className="flex items-center gap-1 rounded-xl border border-white/[0.09] bg-[#0c1018]/92 p-1 shadow-inner shadow-black/50">
           <button
-            onClick={() => onModeChange('manual')}
+            onClick={() => onTabChange('manual')}
             className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-              activeMode === 'manual'
+              activeTab === 'manual'
                 ? 'accent-tab-active'
                 : 'border-transparent text-slate-400 hover:text-slate-100'
             }`}
@@ -152,15 +154,26 @@ export function Header({
             Manual Tier List
           </button>
           <button
-            onClick={() => onModeChange('anilist_score')}
+            onClick={() => onTabChange('anilist_score')}
             className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-              activeMode === 'anilist_score'
+              activeTab === 'anilist_score'
                 ? 'border-amber-300/40 bg-amber-400/15 text-amber-100 shadow-[0_0_20px_-6px_rgba(251,191,36,0.55)]'
                 : 'border-transparent text-slate-400 hover:text-slate-100'
             }`}
           >
             <BarChart3 className="h-4 w-4" />
             Auto-Score Tiers
+          </button>
+          <button
+            onClick={() => onTabChange('wheel')}
+            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+              activeTab === 'wheel'
+                ? 'accent-tab-active'
+                : 'border-transparent text-slate-400 hover:text-slate-100'
+            }`}
+          >
+            <Disc3 className="h-4 w-4" />
+            The Wheel
           </button>
         </nav>
 
@@ -191,7 +204,7 @@ export function Header({
             </div>
           )}
 
-          {activeList && (
+          {activeList && !isWheelTab && (
             <button
               onClick={onOpenShare}
               className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/[0.1]"
@@ -274,36 +287,38 @@ export function Header({
         </div>
       </div>
 
-      {/* Sub-bar: list switcher for current tab */}
-      <div className="border-t border-white/[0.05] bg-[#090c13]/75">
-        <div className="mx-auto flex w-full items-center gap-1.5 overflow-x-auto px-4 py-1.5 sm:px-8 lg:px-12 xl:px-16">
-          {modeLists.map((l) => (
+      {/* Sub-bar: list switcher for tier list tabs */}
+      {!isWheelTab && (
+        <div className="border-t border-white/[0.05] bg-[#090c13]/75">
+          <div className="mx-auto flex w-full items-center gap-1.5 overflow-x-auto px-4 py-1.5 sm:px-8 lg:px-12 xl:px-16">
+            {modeLists.map((l) => (
+              <button
+                key={l.id}
+                onClick={() => onSelectList(l.id)}
+                className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium transition ${
+                  activeList?.id === l.id
+                    ? 'accent-chip-active'
+                    : 'border-white/[0.06] bg-white/[0.025] text-slate-400 hover:border-white/15 hover:text-slate-100'
+                }`}
+              >
+                {l.title}
+              </button>
+            ))}
+            {isGuestShareSession && activeList && !modeLists.some((l) => l.id === activeList.id) && (
+              <span className="accent-chip-active whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium">
+                {activeList.title} (Shared)
+              </span>
+            )}
             <button
-              key={l.id}
-              onClick={() => onSelectList(l.id)}
-              className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium transition ${
-                activeList?.id === l.id
-                  ? 'accent-chip-active'
-                  : 'border-white/[0.06] bg-white/[0.025] text-slate-400 hover:border-white/15 hover:text-slate-100'
-              }`}
+              onClick={() => onCreateList(activeTab)}
+              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-dashed border-white/15 px-3 py-1 text-sm font-medium text-slate-400 transition hover:border-white/35 hover:text-slate-100"
             >
-              {l.title}
+              <Plus className="h-3.5 w-3.5" />
+              New List
             </button>
-          ))}
-          {isGuestShareSession && activeList && !modeLists.some((l) => l.id === activeList.id) && (
-            <span className="accent-chip-active whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium">
-              {activeList.title} (Shared)
-            </span>
-          )}
-          <button
-            onClick={() => onCreateList(activeMode)}
-            className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-dashed border-white/15 px-3 py-1 text-sm font-medium text-slate-400 transition hover:border-white/35 hover:text-slate-100"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            New List
-          </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Dynamic brushed-silver / Yato crimson shimmer line */}
       <div
