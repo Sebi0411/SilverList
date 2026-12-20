@@ -27,6 +27,8 @@ interface HeaderProps {
   presenceMembers: PresenceMember[];
   yatoMode: boolean;
   onToggleYatoMode: (origin?: { x: number; y: number }) => void;
+  canOpenCurtainCall?: boolean;
+  onOpenCurtainCall?: () => void;
   onOpenShare: () => void;
   onOpenAuth: () => void;
   onOpenLinkAniList: () => void;
@@ -52,6 +54,8 @@ export function Header({
   presenceMembers,
   yatoMode,
   onToggleYatoMode,
+  canOpenCurtainCall = false,
+  onOpenCurtainCall,
   onOpenShare,
   onOpenAuth,
   onOpenLinkAniList,
@@ -215,6 +219,38 @@ export function Header({
                 </div>
               )}
             </div>
+          )}
+
+          {canOpenCurtainCall && onOpenCurtainCall && (
+            <motion.button
+              whileHover={{ y: -1, scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              onClick={onOpenCurtainCall}
+              title="Open Shrine — 3D WebGL Pantheon"
+              className="kinetic-skew group inline-flex items-center rounded-lg border-2 px-3.5 py-2 text-sm font-extrabold text-white transition"
+              style={{
+                borderColor: 'var(--sl-accent-border)',
+                background: yatoMode
+                  ? 'linear-gradient(135deg, rgba(185,28,28,0.34), rgba(15,10,18,0.92))'
+                  : 'linear-gradient(135deg, rgba(56,189,248,0.22), rgba(10,15,28,0.92))',
+                boxShadow: '3px 3px 0px var(--sl-panel-shadow), 0 0 22px -6px var(--sl-accent-glow)',
+              }}
+            >
+              <span className="kinetic-unskew inline-flex items-center gap-2">
+                <span
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border text-[11px] font-black leading-none"
+                  style={{
+                    borderColor: 'var(--sl-accent-border)',
+                    backgroundColor: yatoMode ? 'rgba(220,38,38,0.28)' : 'rgba(56,189,248,0.18)',
+                    color: 'var(--sl-accent-soft)',
+                    fontFamily: 'var(--font-serif-jp)',
+                  }}
+                >
+                  社
+                </span>
+                <span>Shrine</span>
+              </span>
+            </motion.button>
           )}
 
           {activeList && !isWheelTab && (

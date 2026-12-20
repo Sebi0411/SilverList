@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import type {
@@ -20,6 +20,8 @@ import { ImportModal } from './components/ImportModal';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { EdoCanvas } from './components/EdoCanvas';
 import { emitCanvasBurst } from './lib/canvasFx';
+
+const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
@@ -96,6 +98,7 @@ export function App() {
   const [linkAniListOnly, setLinkAniListOnly] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [curtainCallOpen, setCurtainCallOpen] = useState(false);
   const [yatoMode, setYatoMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('silverlist_yato_mode') === '1';
@@ -668,6 +671,8 @@ export function App() {
         presenceMembers={presenceMembers}
         yatoMode={yatoMode}
         onToggleYatoMode={handleToggleYatoMode}
+        canOpenCurtainCall={Boolean(activeTab !== 'wheel' && activeList && items.length > 0)}
+        onOpenCurtainCall={() => setCurtainCallOpen(true)}
         onOpenShare={() => setShareModalOpen(true)}
         onOpenAuth={() => {
           setLinkAniListOnly(false);
@@ -871,6 +876,20 @@ export function App() {
           setAuthModalOpen(true);
         }}
       />
+
+      {curtainCallOpen && activeList && (
+        <Suspense fallback={null}>
+          <CurtainCallModal
+            isOpen={curtainCallOpen}
+            onClose={() => setCurtainCallOpen(false)}
+            listTitle={activeList.title}
+            tiers={tiers}
+            items={items}
+            yatoMode={yatoMode}
+            onToggleYatoMode={handleToggleYatoMode}
+          />
+        </Suspense>
+      )}
 
       {toast && (
         <div
