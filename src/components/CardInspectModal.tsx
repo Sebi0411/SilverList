@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
 import {
   X,
   Star,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
+import { HoloCard } from './HoloCard';
 
 interface CardInspectModalProps {
   item: TierItem | null;
@@ -21,6 +23,8 @@ interface CardInspectModalProps {
   onAssignTier: (itemId: string, tierId: string | null) => void;
   onDelete: (itemId: string) => void;
   readOnly?: boolean;
+  hideTierBadge?: boolean;
+  customFooter?: ReactNode;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -57,6 +61,8 @@ export function CardInspectModal({
   onAssignTier,
   onDelete,
   readOnly = false,
+  hideTierBadge = false,
+  customFooter,
 }: CardInspectModalProps) {
   const [details, setDetails] = useState<AniListMediaDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
@@ -104,12 +110,18 @@ export function CardInspectModal({
   const hasLongDescription = (details?.description?.length ?? 0) > 260;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        className="silver-top-hairline relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-white/[0.12] bg-[#0b0e16] shadow-[0_32px_80px_-16px_rgba(0,0,0,0.96)]"
+      <motion.div
+        initial={{ opacity: 0, scale: 0.9, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+        className="manga-panel silver-top-hairline relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cinematic faded banner header (when available from AniList) */}
@@ -144,41 +156,50 @@ export function CardInspectModal({
         {/* Main Content */}
         <div className="relative -mt-16 px-6 pb-6 sm:-mt-20">
           <div className="flex flex-col gap-5 sm:flex-row">
-            {/* Larger Framed Cover Art */}
-            <div
-              className="mx-auto h-[242px] w-[172px] shrink-0 overflow-hidden rounded-xl border-2 bg-[#111520] shadow-2xl sm:mx-0 sm:h-[274px] sm:w-[194px]"
-              style={{
-                borderColor: currentTier ? currentTier.color : 'var(--sl-accent-border)',
-                boxShadow: currentTier
-                  ? `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 28px -8px ${currentTier.color}`
-                  : '0 20px 44px -10px rgba(0,0,0,0.95)',
-              }}
+            {/* Larger 3D Holographic Framed Cover Art */}
+            <HoloCard
+              intensity={10}
+              className="mx-auto h-[242px] w-[172px] shrink-0 rounded-xl sm:mx-0 sm:h-[274px] sm:w-[194px]"
             >
-              {posterUrl ? (
-                <img src={posterUrl} alt={item.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-slate-300">
-                  {item.title}
-                </div>
-              )}
-            </div>
+              <div
+                className="h-full w-full overflow-hidden rounded-xl border-2 bg-[#111520] shadow-2xl"
+                style={{
+                  borderColor: currentTier ? currentTier.color : 'var(--sl-accent-border)',
+                  boxShadow: currentTier
+                    ? `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 30px -6px ${currentTier.color}`
+                    : '0 20px 44px -10px rgba(0,0,0,0.95)',
+                }}
+              >
+                {posterUrl ? (
+                  <img src={posterUrl} alt={item.title} className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-slate-300">
+                    {item.title}
+                  </div>
+                )}
+              </div>
+            </HoloCard>
 
             {/* Info Column */}
             <div className="flex min-w-0 flex-1 flex-col pt-1 sm:pt-10">
               {/* Top status & score badges */}
               <div className="flex flex-wrap items-center gap-2">
-                {currentTier ? (
-                  <span
-                    className="rounded-md px-2.5 py-0.5 text-xs font-extrabold text-zinc-950"
-                    style={{ backgroundColor: currentTier.color, fontFamily: 'var(--font-display)' }}
-                  >
-                    Tier {currentTier.label}
-                  </span>
-                ) : (
-                  <span className="rounded-md border border-white/10 bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
-                    Unranked
-                  </span>
-                )}
+                {!hideTierBadge &&
+                  (currentTier ? (
+                    <span
+                      className="rounded-md px-2.5 py-0.5 text-xs font-extrabold text-zinc-950"
+                      style={{
+                        backgroundColor: currentTier.color,
+                        fontFamily: 'var(--font-display)',
+                      }}
+                    >
+                      Tier {currentTier.label}
+                    </span>
+                  ) : (
+                    <span className="rounded-md border border-white/10 bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                      Unranked
+                    </span>
+                  ))}
 
                 {item.user_score > 0 && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/30 bg-amber-400/12 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
@@ -319,68 +340,72 @@ export function CardInspectModal({
           </div>
 
           {/* Quick Move & Footer Controls */}
-          {!readOnly && (
-            <div className="mt-5 space-y-3 border-t border-white/[0.08] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
-                    Quick Move
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {tiers.map((tier) => {
-                      const isCurrent = item.tier_id === tier.id;
-                      return (
-                        <button
-                          key={tier.id}
-                          onClick={() => {
-                            onAssignTier(item.id, tier.id);
-                            onClose();
-                          }}
-                          style={{
-                            backgroundColor: tier.color,
-                            fontFamily: 'var(--font-display)',
-                          }}
-                          className={`min-w-[40px] rounded-lg px-3 py-1.5 text-xs font-extrabold text-zinc-950 transition hover:-translate-y-0.5 hover:brightness-110 ${
-                            isCurrent ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0b0e16]' : ''
-                          }`}
-                        >
-                          {tier.label}
-                        </button>
-                      );
-                    })}
+          {customFooter ? (
+            <div className="mt-5 border-t border-white/[0.08] pt-4">{customFooter}</div>
+          ) : (
+            !readOnly && (
+              <div className="mt-5 space-y-3 border-t border-white/[0.08] pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">
+                      Quick Move
+                    </span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {tiers.map((tier) => {
+                        const isCurrent = item.tier_id === tier.id;
+                        return (
+                          <button
+                            key={tier.id}
+                            onClick={() => {
+                              onAssignTier(item.id, tier.id);
+                              onClose();
+                            }}
+                            style={{
+                              backgroundColor: tier.color,
+                              fontFamily: 'var(--font-display)',
+                            }}
+                            className={`min-w-[40px] rounded-lg px-3 py-1.5 text-xs font-extrabold text-zinc-950 transition hover:-translate-y-0.5 hover:brightness-110 ${
+                              isCurrent ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0b0e16]' : ''
+                            }`}
+                          >
+                            {tier.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  {item.tier_id !== null && (
+                  <div className="flex items-center gap-2">
+                    {item.tier_id !== null && (
+                      <button
+                        onClick={() => {
+                          onAssignTier(item.id, null);
+                          onClose();
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.09] hover:text-white"
+                      >
+                        <Undo2 className="h-3.5 w-3.5" />
+                        Unrank
+                      </button>
+                    )}
+
                     <button
                       onClick={() => {
-                        onAssignTier(item.id, null);
+                        onDelete(item.id);
                         onClose();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:bg-white/[0.09] hover:text-white"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200"
                     >
-                      <Undo2 className="h-3.5 w-3.5" />
-                      Unrank
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Remove
                     </button>
-                  )}
-
-                  <button
-                    onClick={() => {
-                      onDelete(item.id);
-                      onClose();
-                    }}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    Remove
-                  </button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

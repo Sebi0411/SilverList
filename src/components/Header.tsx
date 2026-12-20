@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Share2,
   LogIn,
@@ -25,12 +26,18 @@ interface HeaderProps {
   isGuestShareSession: boolean;
   presenceMembers: PresenceMember[];
   yatoMode: boolean;
-  onToggleYatoMode: () => void;
+  onToggleYatoMode: (origin?: { x: number; y: number }) => void;
   onOpenShare: () => void;
   onOpenAuth: () => void;
   onOpenLinkAniList: () => void;
   onSignOut: () => void;
 }
+
+const NAV_TABS: { id: AppTab; label: string; icon: typeof Layers; gold?: boolean }[] = [
+  { id: 'manual', label: 'Manual Tier List', icon: Layers },
+  { id: 'anilist_score', label: 'Auto-Score Tiers', icon: BarChart3, gold: true },
+  { id: 'wheel', label: 'The Wheel™', icon: Disc3 },
+];
 
 export function Header({
   activeTab,
@@ -75,26 +82,29 @@ export function Header({
   const modeLists = isWheelTab ? [] : lists.filter((l) => l.mode === activeTab);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/[0.08] bg-[#06080d]/88 backdrop-blur-xl">
-      <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8 lg:px-12 xl:px-16">
-        {/* Brand */}
-        <div className="flex items-center gap-3">
-          <div
-            className="relative flex h-10 w-10 items-center justify-center rounded-xl border bg-gradient-to-br from-slate-700/85 via-slate-900 to-slate-950 text-base font-black tracking-tight shadow-[inset_0_1px_0_rgba(255,255,255,0.28)]"
+    <header className="sticky top-0 z-40 border-b-2 border-white/[0.1] bg-[#05070c]/92 backdrop-blur-xl">
+      <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:px-12 xl:px-16">
+        {/* Brand Lockup — Bold Manga-Ink Crest + Clickable Yoshiwara Yato Seal */}
+        <div className="flex items-center gap-3 lg:justify-self-start">
+          <motion.div
+            whileHover={{ scale: 1.06, rotate: -3 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 20 }}
+            className="relative flex h-10 w-10 items-center justify-center rounded-lg border-2 bg-gradient-to-br from-slate-800 via-[#0a0d16] to-black text-base font-black tracking-tight"
             style={{
               fontFamily: 'var(--font-display)',
-              borderColor: 'var(--sl-accent-border)',
-              boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 18px -4px var(--sl-accent-glow)',
+              borderColor: 'var(--sl-accent)',
+              boxShadow: '3px 3px 0px var(--sl-panel-shadow), 0 0 18px -4px var(--sl-accent-glow)',
             }}
           >
             <span className="bg-gradient-to-b from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
               SL
             </span>
-          </div>
-          <div className="flex items-center gap-2">
+          </motion.div>
+
+          <div className="flex items-center gap-2.5">
             <h1
-              className="font-extrabold tracking-tight text-slate-100"
-              style={{ fontFamily: 'var(--font-display)', fontSize: '1.22rem' }}
+              className="text-xl font-black uppercase tracking-tight text-white"
+              style={{ fontFamily: 'var(--font-display)' }}
             >
               Silver
               <span
@@ -104,33 +114,41 @@ export function Header({
                 List
               </span>
             </h1>
-            {/* Clickable Hanko Seal — toggles Silver Soul / Yato Mode! */}
+
+            {/* Interactive Hanko Seal — unleashes Yoshiwara Yato Mode with Canvas ripple */}
             <span className="group relative inline-flex items-center">
-              <button
+              <motion.button
                 type="button"
+                whileHover={{ scale: 1.18, rotate: 6 }}
+                whileTap={{ scale: 0.9 }}
                 onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
                   e.currentTarget.blur();
-                  onToggleYatoMode();
+                  onToggleYatoMode({
+                    x: rect.left + rect.width / 2,
+                    y: rect.top + rect.height / 2,
+                  });
                 }}
                 aria-pressed={yatoMode}
                 aria-label={yatoMode ? 'Disable Yato Mode' : 'Activate Yato Mode'}
                 className={`${
                   yatoMode ? 'hanko-seal-yato' : 'hanko-seal'
-                } inline-flex h-[22px] w-[22px] rotate-[-4deg] cursor-pointer items-center justify-center rounded-[5px] border border-red-200/35 text-[11px] font-bold leading-none text-red-50 transition-all duration-200 select-none group-hover:rotate-[5deg] group-hover:scale-115 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/60`}
+                } inline-flex h-[25px] w-[25px] -rotate-6 cursor-pointer items-center justify-center rounded-[5px] border border-red-200/45 text-xs font-bold leading-none text-red-50 select-none focus:outline-none`}
               >
                 {yatoMode ? '夜' : '銀'}
-              </button>
-              <span className="pointer-events-none absolute top-full left-1/2 z-50 mt-2.5 -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-red-400/30 bg-[#0b0e16]/98 px-2.5 py-1 text-[11px] font-medium tracking-wide text-slate-100 opacity-0 shadow-xl shadow-black/80 transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
+              </motion.button>
+              <span className="pointer-events-none absolute top-full left-1/2 z-50 mt-2.5 -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-red-400/35 bg-[#090c14]/98 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-100 opacity-0 shadow-2xl shadow-black/90 transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
                 {yatoMode
-                  ? 'YATO MODE ACTIVE • Click to calm down'
-                  : 'Silver Soul • Click to unleash Yato Mode'}
+                  ? 'YOSHIWARA YATO MODE • Click to calm down'
+                  : 'Silver Soul • Click to unleash Yoshiwara Yato Mode'}
               </span>
             </span>
+
             <span
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-medium tracking-wide ${
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider ${
                 isCloud
-                  ? 'border-emerald-400/25 bg-emerald-400/10 text-emerald-300'
-                  : 'border-white/10 bg-white/[0.04] text-slate-400'
+                  ? 'border-emerald-400/35 bg-emerald-400/12 text-emerald-300'
+                  : 'border-white/15 bg-white/[0.05] text-slate-400'
               }`}
               title={isCloud ? 'Synced via Supabase' : 'Local demo storage (configure Supabase to sync)'}
             >
@@ -140,53 +158,48 @@ export function Header({
           </div>
         </div>
 
-        {/* Mode Tabs */}
-        <nav className="flex items-center gap-1 rounded-xl border border-white/[0.09] bg-[#0c1018]/92 p-1 shadow-inner shadow-black/50">
-          <button
-            onClick={() => onTabChange('manual')}
-            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-              activeTab === 'manual'
-                ? 'accent-tab-active'
-                : 'border-transparent text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <Layers className="h-4 w-4" />
-            Manual Tier List
-          </button>
-          <button
-            onClick={() => onTabChange('anilist_score')}
-            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-              activeTab === 'anilist_score'
-                ? 'border-amber-300/40 bg-amber-400/15 text-amber-100 shadow-[0_0_20px_-6px_rgba(251,191,36,0.55)]'
-                : 'border-transparent text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <BarChart3 className="h-4 w-4" />
-            Auto-Score Tiers
-          </button>
-          <button
-            onClick={() => onTabChange('wheel')}
-            className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-sm font-semibold transition ${
-              activeTab === 'wheel'
-                ? 'accent-tab-active'
-                : 'border-transparent text-slate-400 hover:text-slate-100'
-            }`}
-          >
-            <Disc3 className="h-4 w-4" />
-            The Wheel™
-          </button>
+        {/* Kinetic Skewed Manga Mode Tabs — mathematically pinned to dead-center on desktop */}
+        <nav className="flex items-center gap-1.5 rounded-xl border-2 border-white/[0.1] bg-[#0a0e17] p-1 shadow-[3px_3px_0px_rgba(0,0,0,0.75)] lg:justify-self-center">
+          {NAV_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => onTabChange(tab.id)}
+                className={`kinetic-skew relative rounded-lg px-4 py-2 text-sm font-bold tracking-tight transition-colors ${
+                  active ? 'text-white' : 'text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                {active && (
+                  <motion.span
+                    layoutId="activeNavTabPlate"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className={`absolute inset-0 rounded-lg border ${
+                      tab.gold
+                        ? 'border-amber-300/60 bg-amber-400/20 shadow-[0_0_22px_-4px_rgba(251,191,36,0.65)]'
+                        : 'accent-tab-active'
+                    }`}
+                  />
+                )}
+                <span className="kinetic-unskew relative z-10 inline-flex items-center gap-2">
+                  <Icon className="h-4 w-4" />
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
         </nav>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2.5">
-          {/* Active Collaborators Presence */}
+        <div className="flex items-center gap-2.5 lg:justify-self-end">
           {presenceMembers.length > 0 && (
             <div className="hidden items-center -space-x-2 pr-1 sm:flex" title="Active collaborators">
               {presenceMembers.slice(0, 4).map((m) => (
                 <div
                   key={m.clientId}
                   title={`${m.name}${m.isGuest ? ' (Guest)' : ''}`}
-                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border-2 border-[#06080d] text-xs font-bold text-white ring-1 ring-white/10"
+                  className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full border-2 border-[#05070c] text-xs font-bold text-white ring-1 ring-white/15"
                   style={{ backgroundColor: m.color }}
                 >
                   {m.avatarUrl ? (
@@ -197,7 +210,7 @@ export function Header({
                 </div>
               ))}
               {presenceMembers.length > 4 && (
-                <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#06080d] bg-slate-800 font-mono text-xs font-bold text-slate-300">
+                <div className="flex h-9 w-9 items-center justify-center rounded-full border-2 border-[#05070c] bg-slate-800 font-mono text-xs font-bold text-slate-300">
                   +{presenceMembers.length - 4}
                 </div>
               )}
@@ -205,22 +218,29 @@ export function Header({
           )}
 
           {activeList && !isWheelTab && (
-            <button
+            <motion.button
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.96 }}
               onClick={onOpenShare}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/[0.1]"
+              className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.16] bg-white/[0.06] px-4 py-2 text-sm font-bold text-slate-100 shadow-[3px_3px_0px_rgba(0,0,0,0.65)] transition hover:border-white/35 hover:bg-white/[0.12]"
             >
-              <Share2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
-              Share
-            </button>
+              <span className="kinetic-unskew inline-flex items-center gap-2">
+                <Share2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+                Share
+              </span>
+            </motion.button>
           )}
 
           {profile ? (
             <div className="relative" ref={menuRef}>
-              <button
+              <motion.button
+                whileHover={{ scale: 1.07 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-label={profile.display_name ?? profile.anilist_username ?? 'Account menu'}
                 title={profile.display_name ?? profile.anilist_username ?? 'Account'}
-                className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 border-slate-400/35 bg-slate-900 shadow-[0_0_0_1px_rgba(255,255,255,0.06)] transition hover:scale-105 hover:border-white/60 focus:outline-none focus:ring-2 focus:ring-sky-400/40"
+                className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border-2 bg-slate-900 shadow-[3px_3px_0px_var(--sl-panel-shadow)] focus:outline-none"
+                style={{ borderColor: 'var(--sl-accent-border)' }}
               >
                 {profile.avatar_url ? (
                   <img
@@ -233,12 +253,12 @@ export function Header({
                     {(profile.display_name ?? 'U').slice(0, 1).toUpperCase()}
                   </div>
                 )}
-              </button>
+              </motion.button>
 
               {menuOpen && (
-                <div className="silver-top-hairline absolute right-0 mt-2 w-60 rounded-xl border border-white/[0.12] bg-[#0b0e16]/98 p-1.5 shadow-2xl shadow-black/80 backdrop-blur-xl">
-                  <div className="border-b border-white/[0.07] px-3 py-2.5">
-                    <p className="truncate text-sm font-semibold text-white">
+                <div className="manga-panel silver-top-hairline absolute right-0 mt-2.5 w-60 rounded-xl p-1.5 backdrop-blur-xl">
+                  <div className="border-b border-white/[0.08] px-3 py-2.5">
+                    <p className="truncate text-sm font-bold text-white">
                       {profile.display_name ?? profile.anilist_username ?? 'Signed in'}
                     </p>
                     {profile.anilist_username && (
@@ -276,53 +296,59 @@ export function Header({
               )}
             </div>
           ) : (
-            <button
+            <motion.button
+              whileHover={{ y: -1 }}
+              whileTap={{ scale: 0.96 }}
               onClick={onOpenAuth}
-              className="btn-silver inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition"
+              className="btn-silver kinetic-skew inline-flex items-center rounded-lg px-4 py-2 text-sm font-extrabold transition"
             >
-              <LogIn className="h-4 w-4" />
-              Sign in
-            </button>
+              <span className="kinetic-unskew inline-flex items-center gap-2">
+                <LogIn className="h-4 w-4" />
+                Sign in
+              </span>
+            </motion.button>
           )}
         </div>
       </div>
 
       {/* Sub-bar: list switcher for tier list tabs */}
       {!isWheelTab && (
-        <div className="border-t border-white/[0.05] bg-[#090c13]/75">
-          <div className="mx-auto flex w-full items-center gap-1.5 overflow-x-auto px-4 py-1.5 sm:px-8 lg:px-12 xl:px-16">
+        <div className="border-t border-white/[0.06] bg-[#080b12]/80">
+          <div className="mx-auto flex w-full items-center gap-2 overflow-x-auto px-4 py-1.5 sm:px-8 lg:px-12 xl:px-16">
             {modeLists.map((l) => (
               <button
                 key={l.id}
                 onClick={() => onSelectList(l.id)}
-                className={`whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium transition ${
+                className={`kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold tracking-wide transition ${
                   activeList?.id === l.id
                     ? 'accent-chip-active'
-                    : 'border-white/[0.06] bg-white/[0.025] text-slate-400 hover:border-white/15 hover:text-slate-100'
+                    : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'
                 }`}
               >
-                {l.title}
+                <span className="kinetic-unskew inline-block">{l.title}</span>
               </button>
             ))}
             {isGuestShareSession && activeList && !modeLists.some((l) => l.id === activeList.id) && (
-              <span className="accent-chip-active whitespace-nowrap rounded-lg border px-3 py-1 text-sm font-medium">
-                {activeList.title} (Shared)
+              <span className="accent-chip-active kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold">
+                <span className="kinetic-unskew inline-block">{activeList.title} (Shared)</span>
               </span>
             )}
             <button
               onClick={() => onCreateList(activeTab)}
-              className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-dashed border-white/15 px-3 py-1 text-sm font-medium text-slate-400 transition hover:border-white/35 hover:text-slate-100"
+              className="kinetic-skew inline-flex items-center whitespace-nowrap rounded-md border border-dashed border-white/20 px-3 py-1 text-xs font-semibold text-slate-400 transition hover:border-white/40 hover:text-slate-100"
             >
-              <Plus className="h-3.5 w-3.5" />
-              New List
+              <span className="kinetic-unskew inline-flex items-center gap-1">
+                <Plus className="h-3.5 w-3.5" />
+                New List
+              </span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Dynamic brushed-silver / Yato crimson shimmer line */}
+      {/* Glowing accent katana line */}
       <div
-        className="h-px w-full transition-all duration-500"
+        className="h-[2px] w-full transition-all duration-500"
         style={{
           background:
             'linear-gradient(90deg, transparent, var(--sl-hairline-mid) 50%, transparent)',

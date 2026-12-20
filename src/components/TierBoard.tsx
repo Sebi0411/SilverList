@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
+  MeasuringStrategy,
   PointerSensor,
   KeyboardSensor,
   pointerWithin,
@@ -41,6 +42,8 @@ import type { ListMode, TierItem, TierRow } from '../types';
 import { TIER_COLOR_PRESETS } from '../lib/sampleData';
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
+import { HoloCard } from './HoloCard';
+import { emitCanvasBurst } from '../lib/canvasFx';
 
 const UNRANKED_ID = '__unranked__';
 
@@ -61,15 +64,6 @@ function getTierKanji(label: string, index: number): string {
   const key = label.trim().toUpperCase();
   return KANJI_BY_LETTER[key] ?? KANJI_FALLBACK[index % KANJI_FALLBACK.length];
 }
-
-const S_TIER_SPARKS = [
-  { left: '12%', top: '-4px', size: 5, x: '-14px', y: '-26px', delay: '0s' },
-  { left: '34%', top: '-6px', size: 4, x: '-6px', y: '-34px', delay: '0.07s' },
-  { left: '62%', top: '-6px', size: 5, x: '7px', y: '-32px', delay: '0.04s' },
-  { left: '86%', top: '-2px', size: 4, x: '16px', y: '-24px', delay: '0.1s' },
-  { left: '-4px', top: '28%', size: 4, x: '-18px', y: '-18px', delay: '0.08s' },
-  { left: '100%', top: '24%', size: 4, x: '18px', y: '-20px', delay: '0.12s' },
-];
 
 interface DropFxState {
   id: string;
@@ -101,6 +95,8 @@ function AnimeCard({
   showScore = true,
   accentColor,
   dropFx,
+  isTopTier = false,
+  disableHolo = false,
 }: {
   item: TierItem;
   overlay?: boolean;
@@ -110,6 +106,8 @@ function AnimeCard({
   showScore?: boolean;
   accentColor?: string;
   dropFx?: DropFxState | null;
+  isTopTier?: boolean;
+  disableHolo?: boolean;
 }) {
   const hoverRing = accentColor ?? 'var(--sl-accent-soft)';
   const isDropped = !overlay && dropFx?.id === item.id;
@@ -121,13 +119,15 @@ function AnimeCard({
         : 'card-drop-settle'
     : '';
 
-  return (
+  const cardInner = (
     <div
       onClick={!overlay && onInspect ? () => onInspect(item) : undefined}
-      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 overflow-hidden rounded-xl border bg-[#111520] sm:h-[154px] sm:w-[112px] ${dropAnimClass} ${
+      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 overflow-hidden rounded-xl border-2 bg-[#0d111b] sm:h-[154px] sm:w-[112px] ${dropAnimClass} ${
         overlay
-          ? 'scale-105 rotate-2 border-white/80 ring-2'
-          : 'border-white/[0.11] hover:z-20'
+          ? 'scale-105 rotate-2 border-white/90 ring-2'
+          : isTopTier
+            ? 's-tier-card-rim hover:z-20'
+            : 'border-white/[0.14] hover:z-20'
       }`}
       style={
         overlay
@@ -160,7 +160,7 @@ function AnimeCard({
 
       {/* Score badge (always shown in auto-score mode; hidden by default in manual mode) */}
       {showScore && item.user_score > 0 && (
-        <div className="absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-md border border-amber-300/25 bg-[#080a10]/90 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+        <div className="absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-md border border-amber-300/35 bg-[#05070c]/92 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
           <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
           {item.user_score}
         </div>
@@ -175,7 +175,7 @@ function AnimeCard({
             e.stopPropagation();
             onDelete(item.id);
           }}
-          className="absolute top-1.5 right-1.5 z-10 hidden rounded-md border border-white/10 bg-[#080a10]/90 p-1 text-slate-300 transition-colors hover:border-rose-400/40 hover:bg-rose-600 hover:text-white group-hover:block"
+          className="card-delete-btn absolute top-1.5 right-1.5 z-30 hidden rounded-md border border-white/15 bg-[#05070c]/92 p-1 text-slate-300 transition-colors hover:border-rose-400/50 hover:bg-rose-600 hover:text-white group-hover:block"
           title="Remove anime"
         >
           <X className="h-3 w-3" />
@@ -183,16 +183,27 @@ function AnimeCard({
       )}
 
       {/* Bottom title overlay (-inset-x-px -bottom-px prevents subpixel poster bleed on hover scale) */}
-      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/80 to-transparent px-2 pt-7 pb-2">
-        <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#04060b] via-[#04060b]/82 to-transparent px-2 pt-7 pb-2">
+        <p className="line-clamp-2 text-[11px] leading-tight font-semibold text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
           {item.title}
         </p>
       </div>
     </div>
   );
+
+  // S-tier cards get real 3D cursor-tracked perspective tilt (paused while dragging for 120fps)
+  if (isTopTier && !overlay) {
+    return (
+      <HoloCard intensity={12} disabled={disableHolo} className="rounded-xl">
+        {cardInner}
+      </HoloCard>
+    );
+  }
+
+  return cardInner;
 }
 
-function SortableAnimeCard({
+const SortableAnimeCard = memo(function SortableAnimeCard({
   item,
   onDelete,
   onInspect,
@@ -200,6 +211,8 @@ function SortableAnimeCard({
   showScore,
   accentColor,
   dropFx,
+  isTopTier = false,
+  disableHolo = false,
 }: {
   item: TierItem;
   onDelete: (id: string) => void;
@@ -208,6 +221,8 @@ function SortableAnimeCard({
   showScore: boolean;
   accentColor?: string;
   dropFx: DropFxState | null;
+  isTopTier?: boolean;
+  disableHolo?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -220,11 +235,10 @@ function SortableAnimeCard({
     opacity: isDragging ? 0.28 : 1,
   };
 
-  const isTopDrop = dropFx?.id === item.id && dropFx.kind === 'top';
-
   return (
     <div
       ref={setNodeRef}
+      data-anime-card-id={item.id}
       style={style}
       {...attributes}
       {...listeners}
@@ -232,29 +246,6 @@ function SortableAnimeCard({
         isDragging ? 'rounded-xl outline-2 outline-dashed outline-white/25 -outline-offset-2' : ''
       } ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
     >
-      {isTopDrop && (
-        <>
-          <span className="s-drop-ring z-30" aria-hidden="true" />
-          {S_TIER_SPARKS.map((sp, i) => (
-            <span
-              key={i}
-              aria-hidden="true"
-              className="s-drop-spark z-30"
-              style={
-                {
-                  left: sp.left,
-                  top: sp.top,
-                  width: `${sp.size}px`,
-                  height: `${sp.size}px`,
-                  '--spark-x': sp.x,
-                  '--spark-y': sp.y,
-                  '--spark-delay': sp.delay,
-                } as React.CSSProperties
-              }
-            />
-          ))}
-        </>
-      )}
       <AnimeCard
         item={item}
         onDelete={onDelete}
@@ -263,10 +254,12 @@ function SortableAnimeCard({
         showScore={showScore}
         accentColor={accentColor}
         dropFx={dropFx}
+        isTopTier={isTopTier}
+        disableHolo={disableHolo}
       />
     </div>
   );
-}
+});
 
 function DroppableRowContainer({
   id,
@@ -291,7 +284,7 @@ function DroppableRowContainer({
   return (
     <div
       ref={setNodeRef}
-      className="flex min-h-[144px] flex-1 flex-wrap items-center gap-2.5 p-2.5 transition-[background-color,box-shadow] duration-200 sm:min-h-[174px]"
+      className="flex min-h-[144px] flex-1 flex-wrap items-center gap-2.5 p-2.5 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:min-h-[174px]"
       style={{
         backgroundColor: isDropTarget ? 'var(--sl-accent-bg)' : 'transparent',
         backgroundImage: baseGradient,
@@ -360,6 +353,7 @@ export function TierBoard({
   readOnly = false,
 }: TierBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [overlayItem, setOverlayItem] = useState<TierItem | null>(null);
   const [dragItems, setDragItems] = useState<TierItem[] | null>(null);
   const [hoveredContainer, setHoveredContainer] = useState<string | null>(null);
   const [, setCollisionTick] = useState(0);
@@ -377,8 +371,9 @@ export function TierBoard({
   const collisionTimerRef = useRef<number | null>(null);
   const latestRawOverIdRef = useRef<string | null>(null);
   const latestRawContainerRef = useRef<string | null>(null);
+  const lastPointerPosRef = useRef<{ x: number; y: number } | null>(null);
 
-  const PREVIEW_DEBOUNCE_MS = 85;
+  const PREVIEW_DEBOUNCE_MS = 50;
 
   const clearDragTimers = useCallback(() => {
     if (collisionTimerRef.current !== null) {
@@ -400,6 +395,19 @@ export function TierBoard({
   const effectiveItems = dragItems ?? items;
   const tierIdSet = useMemo(() => new Set(tiers.map((t) => t.id)), [tiers]);
 
+  // O(1) lookup map of itemId -> containerId so collisionDetection never does O(N^2) scans
+  const itemContainerMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of effectiveItems) {
+      map.set(item.id, item.tier_id && tierIdSet.has(item.tier_id) ? item.tier_id : UNRANKED_ID);
+    }
+    return map;
+  }, [effectiveItems, tierIdSet]);
+
+  const handleInspectItem = useCallback((item: TierItem) => {
+    setInspectedItem(item);
+  }, []);
+
   const triggerDropFx = (itemId: string, targetTierId: string | null) => {
     if (!targetTierId) return;
     const tierIndex = tiers.findIndex((t) => t.id === targetTierId);
@@ -420,6 +428,30 @@ export function TierBoard({
       () => setDropFx(null),
       kind === 'top' ? 1400 : kind === 'bottom' ? 450 : 1200,
     );
+
+    // Fire foreground Canvas sparks ONLY for the highest (S) tier so lower tiers stay clean
+    if (kind === 'top') {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const safeId =
+            typeof window.CSS?.escape === 'function' ? window.CSS.escape(itemId) : itemId;
+          const el = document.querySelector(`[data-anime-card-id="${safeId}"]`);
+          const rect = el?.getBoundingClientRect();
+          const x = rect
+            ? rect.left + rect.width / 2
+            : lastPointerPosRef.current?.x ?? window.innerWidth * 0.42;
+          const y = rect
+            ? rect.top + rect.height / 2
+            : lastPointerPosRef.current?.y ?? window.innerHeight * 0.35;
+          emitCanvasBurst({
+            x,
+            y,
+            color: tier.color,
+            variant: 's-tier',
+          });
+        });
+      });
+    }
   };
 
   const sensors = useSensors(
@@ -454,7 +486,7 @@ export function TierBoard({
 
       for (const item of [...sourceItems].sort((a, b) => a.position - b.position)) {
         const key = item.tier_id && grouped.has(item.tier_id) ? item.tier_id : UNRANKED_ID;
-        grouped.get(key)!.push({ ...item });
+        grouped.get(key)!.push(item);
       }
 
       if (sourceContainer === targetContainer) {
@@ -470,8 +502,8 @@ export function TierBoard({
         const targetList = grouped.get(targetContainer)!;
         const movingIdx = sourceList.findIndex((i) => i.id === draggedId);
         if (movingIdx === -1) return null;
-        const [movingItem] = sourceList.splice(movingIdx, 1);
-        movingItem.tier_id = targetTierId;
+        const [movingOrig] = sourceList.splice(movingIdx, 1);
+        const movingItem: TierItem = { ...movingOrig, tier_id: targetTierId };
 
         const overIdx = targetList.findIndex((i) => i.id === overId);
         if (overIdx === -1) {
@@ -481,10 +513,11 @@ export function TierBoard({
         }
       }
 
+      // Preserve original object references for untouched items so memoized cards skip re-renders!
       const updated: TierItem[] = [];
       for (const [, list] of grouped.entries()) {
         list.forEach((item, idx) => {
-          updated.push({ ...item, position: idx });
+          updated.push(item.position === idx ? item : { ...item, position: idx });
         });
       }
       return updated;
@@ -522,7 +555,7 @@ export function TierBoard({
             for (const container of args.droppableContainers) {
               const cid = String(container.id);
               if (cid === UNRANKED_ID || tierIdSet.has(cid)) continue;
-              if (findContainerIn(cid, effectiveItems) !== containerId) continue;
+              if (itemContainerMap.get(cid) !== containerId) continue;
               const rect = args.droppableRects.get(container.id);
               if (!rect) continue;
               const dx =
@@ -551,9 +584,20 @@ export function TierBoard({
         rawCollisions = rectIntersection(args);
       }
 
+      if (args.pointerCoordinates) {
+        lastPointerPosRef.current = {
+          x: args.pointerCoordinates.x,
+          y: args.pointerCoordinates.y,
+        };
+      }
+
       const rawTopId = rawCollisions[0] ? String(rawCollisions[0].id) : null;
       latestRawOverIdRef.current = rawTopId;
-      latestRawContainerRef.current = rawTopId ? findContainerIn(rawTopId, effectiveItems) : null;
+      latestRawContainerRef.current = rawTopId
+        ? rawTopId === UNRANKED_ID || tierIdSet.has(rawTopId)
+          ? rawTopId
+          : (itemContainerMap.get(rawTopId) ?? null)
+        : null;
 
       if (!rawTopId) {
         if (collisionTimerRef.current !== null) {
@@ -598,7 +642,7 @@ export function TierBoard({
 
       return stableCollisionRef.current ?? rawCollisions;
     },
-    [tierIdSet, effectiveItems, findContainerIn],
+    [tierIdSet, itemContainerMap],
   );
 
   const filteredItems = useMemo(() => {
@@ -625,8 +669,6 @@ export function TierBoard({
     return map;
   }, [tiers, filteredItems]);
 
-  const activeItem = activeId ? effectiveItems.find((i) => i.id === activeId) ?? null : null;
-
   const handleDragStart = (event: DragStartEvent) => {
     const id = String(event.active.id);
     clearDragTimers();
@@ -636,6 +678,7 @@ export function TierBoard({
     latestRawOverIdRef.current = id;
     latestRawContainerRef.current = originContainer;
     setHoveredContainer(originContainer);
+    setOverlayItem(items.find((i) => i.id === id) ?? null);
     setDragItems(items);
     setActiveId(id);
   };
@@ -645,7 +688,9 @@ export function TierBoard({
     setHoveredContainer((prev) => (prev === next ? prev : next));
   };
 
-  // Live cross-tier (and end-of-row) drop-position preview after debounce settles
+  // Live cross-tier drop-position preview for Tier rows (S–F).
+  // Skip live 40+ card reflow inside Unranked Pool when dragging into it from a tier
+  // so hovering back into Unranked stays 120fps instant (commits cleanly on drop).
   const handleDragOver = (event: DragOverEvent) => {
     const { active, over } = event;
     if (!over) return;
@@ -658,6 +703,9 @@ export function TierBoard({
       const sourceContainer = findContainerIn(draggedId, current);
       const targetContainer = findContainerIn(overId, current);
       if (!sourceContainer || !targetContainer) return prev;
+      if (targetContainer === UNRANKED_ID && sourceContainer !== UNRANKED_ID) {
+        return prev;
+      }
       if (sourceContainer === targetContainer && overId !== targetContainer) {
         return prev;
       }
@@ -672,6 +720,7 @@ export function TierBoard({
     latestRawOverIdRef.current = null;
     latestRawContainerRef.current = null;
     setHoveredContainer(null);
+    setOverlayItem(null);
     setDragItems(null);
     setActiveId(null);
   };
@@ -688,6 +737,7 @@ export function TierBoard({
     latestRawOverIdRef.current = null;
     latestRawContainerRef.current = null;
     setHoveredContainer(null);
+    setOverlayItem(null);
     setDragItems(null);
     setActiveId(null);
 
@@ -751,8 +801,8 @@ export function TierBoard({
 
   return (
     <div className="space-y-4">
-      {/* Toolbar */}
-      <div className="silver-top-hairline flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0e121b]/95 p-3 shadow-[0_12px_32px_-16px_rgba(0,0,0,0.85)]">
+      {/* Toolbar — Manga Panel Frame */}
+      <div className="manga-panel silver-top-hairline flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
           <div className="relative min-w-[200px] flex-1 max-w-xs">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
@@ -761,14 +811,14 @@ export function TierBoard({
               placeholder="Filter anime..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-white/[0.08] bg-[#080a10]/90 py-2 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-sky-300/45 focus:ring-2 focus:ring-sky-400/15"
+              className="w-full rounded-lg border-2 border-white/[0.1] bg-[#05070c] py-2 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"
             />
           </div>
 
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-xl border border-white/[0.08] bg-[#080a10]/90 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-sky-300/45 focus:ring-2 focus:ring-sky-400/15"
+            className="rounded-lg border-2 border-white/[0.1] bg-[#05070c] px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-white/35"
           >
             <option value="all">All Statuses</option>
             <option value="completed">Completed</option>
@@ -778,7 +828,7 @@ export function TierBoard({
             <option value="planning">Planning</option>
           </select>
 
-          <span className="rounded-lg border border-white/[0.06] bg-white/[0.03] px-2.5 py-1 font-mono text-xs text-slate-400">
+          <span className="rounded border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-xs font-semibold text-slate-300">
             {filteredItems.length} / {items.length} anime
           </span>
         </div>
@@ -787,37 +837,45 @@ export function TierBoard({
           {unrankedItems.length > 0 && (
             <button
               onClick={() => setRouletteOpen(true)}
-              className="accent-tab-active inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-sm font-semibold transition hover:brightness-110 active:scale-[0.98]"
+              className="accent-tab-active kinetic-skew inline-flex items-center rounded-lg border px-4 py-2 text-sm font-bold transition hover:brightness-115 active:scale-[0.97]"
               title="Spin a random anime from your Unranked Pool"
             >
-              <Dices className="h-4 w-4" />
-              Roulette
+              <span className="kinetic-unskew inline-flex items-center gap-2">
+                <Dices className="h-4 w-4" />
+                Roulette
+              </span>
             </button>
           )}
           {mode === 'anilist_score' && !readOnly && (
             <button
               onClick={onAutoArrangeByScore}
-              className="inline-flex items-center gap-2 rounded-xl border border-amber-300/30 bg-amber-400/12 px-4 py-2 text-sm font-semibold text-amber-200 transition hover:border-amber-300/50 hover:bg-amber-400/20"
+              className="kinetic-skew inline-flex items-center rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-2 text-sm font-bold text-amber-200 transition hover:border-amber-300/60 hover:bg-amber-400/25"
             >
-              <RotateCcw className="h-4 w-4" />
-              Re-arrange by Score
+              <span className="kinetic-unskew inline-flex items-center gap-2">
+                <RotateCcw className="h-4 w-4" />
+                Re-arrange by Score
+              </span>
             </button>
           )}
           {!readOnly && (
             <>
               <button
                 onClick={onAddTier}
-                className="inline-flex items-center gap-2 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 py-2 text-sm font-semibold text-slate-100 transition hover:border-white/25 hover:bg-white/[0.1]"
+                className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-4 py-2 text-sm font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1]"
               >
-                <Plus className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
-                Add Tier
+                <span className="kinetic-unskew inline-flex items-center gap-2">
+                  <Plus className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+                  Add Tier
+                </span>
               </button>
               <button
                 onClick={onOpenImport}
-                className="btn-silver inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition"
+                className="btn-silver kinetic-skew inline-flex items-center rounded-lg px-4 py-2 text-sm font-extrabold transition"
               >
-                <Download className="h-4 w-4" />
-                Import AniList
+                <span className="kinetic-unskew inline-flex items-center gap-2">
+                  <Download className="h-4 w-4" />
+                  Import AniList
+                </span>
               </button>
             </>
           )}
@@ -828,24 +886,33 @@ export function TierBoard({
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}
+        measuring={{
+          droppable: {
+            strategy: MeasuringStrategy.WhileDragging,
+            frequency: 150,
+          },
+        }}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
         onDragOver={handleDragOver}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
-          {/* Tier Rows */}
-          <div className="silver-top-hairline min-w-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)]">
+        <div
+          data-board-dragging={activeId ? 'true' : undefined}
+          className="flex flex-col gap-5 xl:flex-row xl:items-start"
+        >
+          {/* Tier Rows — Stark Manga Panel */}
+          <div className="manga-panel silver-top-hairline min-w-0 flex-1 overflow-hidden rounded-xl">
             {tiers.map((tier, index) => {
               const tierItems = itemsByContainer.get(tier.id) ?? [];
               const kanjiMark = getTierKanji(tier.label, index);
               return (
                 <div
                   key={tier.id}
-                  className="flex border-b border-white/[0.07] last:border-b-0"
+                  className="flex border-b-2 border-white/[0.08] last:border-b-0"
                 >
-                  {/* Edo Lacquer Tier Plaque */}
+                  {/* Bold Edo Woodblock Tier Plaque */}
                   <div
                     className={`tier-plaque relative flex w-24 shrink-0 flex-col items-center justify-center overflow-hidden p-2 text-center sm:w-32 ${
                       index === 0 && dropFx?.kind === 'top' ? 's-plaque-celebrate' : ''
@@ -857,7 +924,7 @@ export function TierBoard({
                     <span
                       aria-hidden="true"
                       style={{ fontFamily: 'var(--font-brush-jp)' }}
-                      className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[78px] leading-none font-bold text-black/[0.11] select-none sm:text-[96px]"
+                      className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[84px] leading-none font-bold text-black/[0.14] select-none sm:text-[104px]"
                     >
                       {kanjiMark}
                     </span>
@@ -865,9 +932,9 @@ export function TierBoard({
                       {readOnly ? (
                         <span
                           style={{ fontFamily: 'var(--font-display)' }}
-                          className={`font-extrabold leading-tight tracking-tight text-zinc-950 ${
+                          className={`font-black leading-tight tracking-tight text-zinc-950 ${
                             tier.label.trim().length <= 3
-                              ? 'text-2xl sm:text-3xl'
+                              ? 'text-3xl sm:text-4xl'
                               : 'text-sm sm:text-lg'
                           }`}
                         >
@@ -879,7 +946,7 @@ export function TierBoard({
                           onCommit={(label) => onUpdateTier({ ...tier, label })}
                         />
                       )}
-                      <span className="mt-1 text-[13px] font-bold tracking-tight text-zinc-950/85 tabular-nums">
+                      <span className="mt-1 text-[13px] font-extrabold tracking-tight text-zinc-950/85 tabular-nums">
                         {tierItems.length} {tierItems.length === 1 ? 'show' : 'shows'}
                       </span>
                     </div>
@@ -909,11 +976,13 @@ export function TierBoard({
                           key={item.id}
                           item={item}
                           onDelete={onDeleteItem}
-                          onInspect={setInspectedItem}
+                          onInspect={handleInspectItem}
                           readOnly={readOnly}
                           showScore={mode === 'anilist_score'}
                           accentColor={tier.color}
-                          dropFx={dropFx}
+                          dropFx={dropFx?.id === item.id ? dropFx : null}
+                          isTopTier={index === 0}
+                          disableHolo={Boolean(activeId)}
                         />
                       ))}
                     </DroppableRowContainer>
@@ -979,8 +1048,8 @@ export function TierBoard({
             })}
           </div>
 
-          {/* Unranked / Unscored Pool (sticky 3-column right sidebar on xl+) */}
-          <aside className="silver-top-hairline flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-2.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:sticky xl:top-[120px] xl:max-h-[calc(100vh-140px)] xl:w-[414px] xl:shrink-0">
+          {/* Unranked / Unscored Pool — Manga Panel Sticky Sidebar */}
+          <aside className="manga-panel silver-top-hairline flex flex-col overflow-hidden rounded-xl p-2.5 xl:sticky xl:top-[120px] xl:max-h-[calc(100vh-140px)] xl:w-[418px] xl:shrink-0">
             <div className="mb-2 flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 pb-2">
               <div className="flex items-center gap-2">
                 <h3
@@ -1029,10 +1098,10 @@ export function TierBoard({
                       key={item.id}
                       item={item}
                       onDelete={onDeleteItem}
-                      onInspect={setInspectedItem}
+                      onInspect={handleInspectItem}
                       readOnly={readOnly}
                       showScore={mode === 'anilist_score'}
-                      dropFx={dropFx}
+                      dropFx={dropFx?.id === item.id ? dropFx : null}
                     />
                   ))}
                 </DroppableRowContainer>
@@ -1042,12 +1111,14 @@ export function TierBoard({
         </div>
 
         <DragOverlay dropAnimation={null}>
-          {activeItem ? (
-            <AnimeCard
-              item={activeItem}
-              overlay
-              showScore={mode === 'anilist_score'}
-            />
+          {overlayItem ? (
+            <div className="will-change-transform">
+              <AnimeCard
+                item={overlayItem}
+                overlay
+                showScore={mode === 'anilist_score'}
+              />
+            </div>
           ) : null}
         </DragOverlay>
       </DndContext>

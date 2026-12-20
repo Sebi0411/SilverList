@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
+import { HoloCard } from './HoloCard';
+import { emitCanvasBurst } from '../lib/canvasFx';
 
 interface RouletteModalProps {
   isOpen: boolean;
@@ -64,6 +67,11 @@ export function RouletteModal({
       } else {
         setSpinning(false);
         setRevealed(true);
+        emitCanvasBurst({
+          x: window.innerWidth / 2,
+          y: window.innerHeight / 2,
+          variant: 's-tier',
+        });
       }
     };
 
@@ -91,12 +99,18 @@ export function RouletteModal({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <div
-        className="silver-top-hairline relative w-full max-w-md rounded-2xl border border-white/[0.12] bg-[#0b0e16] p-6 shadow-[0_32px_80px_-16px_rgba(0,0,0,0.95)]"
+      <motion.div
+        initial={{ opacity: 0, scale: 0.88, y: 20 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+        className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -133,40 +147,46 @@ export function RouletteModal({
 
         {current ? (
           <div className="flex flex-col items-center">
-            {/* Spotlight Poster */}
-            <div
-              key={current.id}
-              className={`relative h-[250px] w-[180px] overflow-hidden rounded-xl border-2 bg-[#111520] shadow-2xl ${
-                revealed ? 'card-drop-settle' : ''
-              }`}
-              style={{
-                borderColor: revealed ? 'var(--sl-accent)' : 'rgba(255,255,255,0.16)',
-                boxShadow: revealed
-                  ? '0 20px 50px -10px rgba(0,0,0,0.95), 0 0 32px -6px var(--sl-accent-glow)'
-                  : '0 16px 40px -12px rgba(0,0,0,0.9)',
-                animation: spinning ? 'roulette-pop 0.09s ease-out' : undefined,
-                ['--drop-color' as string]: 'var(--sl-accent-soft)',
-              }}
+            {/* 3D Holographic Spotlight Poster */}
+            <HoloCard
+              intensity={12}
+              disabled={spinning}
+              className="h-[250px] w-[180px] rounded-xl"
             >
-              {current.cover_url ? (
-                <img
-                  src={current.cover_url}
-                  alt={current.title}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm font-semibold text-slate-300">
-                  {current.title}
-                </div>
-              )}
+              <div
+                key={current.id}
+                className={`relative h-full w-full overflow-hidden rounded-xl border-2 bg-[#111520] shadow-2xl ${
+                  revealed ? 'card-drop-settle' : ''
+                }`}
+                style={{
+                  borderColor: revealed ? 'var(--sl-accent)' : 'rgba(255,255,255,0.16)',
+                  boxShadow: revealed
+                    ? '0 20px 50px -10px rgba(0,0,0,0.95), 0 0 32px -6px var(--sl-accent-glow)'
+                    : '0 16px 40px -12px rgba(0,0,0,0.9)',
+                  animation: spinning ? 'roulette-pop 0.09s ease-out' : undefined,
+                  ['--drop-color' as string]: 'var(--sl-accent-soft)',
+                }}
+              >
+                {current.cover_url ? (
+                  <img
+                    src={current.cover_url}
+                    alt={current.title}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm font-semibold text-slate-300">
+                    {current.title}
+                  </div>
+                )}
 
-              {current.user_score > 0 && (
-                <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md border border-amber-300/30 bg-[#080a10]/90 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
-                  <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
-                  {current.user_score}
-                </div>
-              )}
-            </div>
+                {current.user_score > 0 && (
+                  <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md border border-amber-300/30 bg-[#080a10]/90 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">
+                    <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                    {current.user_score}
+                  </div>
+                )}
+              </div>
+            </HoloCard>
 
             <h3
               className="mt-4 line-clamp-2 text-center text-lg font-bold text-white"
@@ -229,7 +249,7 @@ export function RouletteModal({
             Your Unranked Pool is empty — import anime from AniList first!
           </p>
         )}
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

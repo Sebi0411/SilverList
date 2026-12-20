@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
@@ -17,6 +18,8 @@ import { AuthModal } from './components/AuthModal';
 import { ShareModal } from './components/ShareModal';
 import { ImportModal } from './components/ImportModal';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
+import { EdoCanvas } from './components/EdoCanvas';
+import { emitCanvasBurst } from './lib/canvasFx';
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
@@ -51,6 +54,17 @@ function parseHashRoute(): ParsedHashRoute {
 }
 
 const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
+
+const GINTAMA_EPISODE_SUBTITLES = [
+  'EP. 087 — Watchlists Are Like Strawberry Milk: Ignore Them Too Long And They Go Sour',
+  'EP. 142 — Never Trust Anyone Who Puts Gintama Below S-Tier',
+  'EP. 204 — Even A Wooden Sword Can Rank Peak Fiction',
+  'EP. 219 — Arguing Over B-Tier For Two Hours Is Still Technically Anime Night',
+  'EP. 265 — The Wheel™ Knows Your Fate Before You Do',
+  'EP. 308 — People Who Say "I\'ll Watch It Next Weekend" Never Actually Watch It',
+  'EP. 316 — Sometimes A Show Starts In D-Tier And Ends Up Living Rent-Free In Your Head',
+  'EP. 367 — Odd Jobs Never Refuse A Good Rewatch (Unless Rent Is Due)',
+];
 
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
@@ -89,6 +103,13 @@ export function App() {
       return false;
     }
   });
+  const [thermalPulse, setThermalPulse] = useState<{ key: number; kind: 'heat' | 'cool' } | null>(
+    null,
+  );
+  const thermalTimerRef = useRef<number | null>(null);
+  const [quoteIdx, setQuoteIdx] = useState<number>(() =>
+    Math.floor(Math.random() * GINTAMA_EPISODE_SUBTITLES.length),
+  );
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
   const lastLocalItemsSaveRef = useRef<number>(0);
@@ -577,6 +598,16 @@ export function App() {
       } catch {
         // Ignore storage errors
       }
+      if (thermalTimerRef.current !== null) {
+        window.clearTimeout(thermalTimerRef.current);
+      }
+      setThermalPulse({ key: Date.now(), kind: next ? 'heat' : 'cool' });
+      thermalTimerRef.current = window.setTimeout(() => setThermalPulse(null), 1350);
+      emitCanvasBurst({
+        x: window.innerWidth / 2,
+        y: next ? window.innerHeight : 0,
+        variant: 'mode-shift',
+      });
       return next;
     });
   };
@@ -593,7 +624,36 @@ export function App() {
       data-theme={yatoMode ? 'yato' : 'silver'}
       className="silverlist-canvas min-h-screen text-slate-100"
     >
-      <AmbientBackdrop yatoMode={yatoMode} />
+      <AmbientBackdrop yatoMode={yatoMode} thermalPulse={thermalPulse} />
+      <EdoCanvas yatoMode={yatoMode} />
+
+      {/* Vertical Japanese Manga-Spine Calligraphy Rail pinned along desktop left margin */}
+      <aside
+        aria-hidden="true"
+        className="pointer-events-none fixed top-1/2 left-2.5 z-20 hidden -translate-y-1/2 flex-col items-center gap-3 select-none xl:flex"
+      >
+        <span
+          className="h-14 w-[2px] rounded-full transition-colors duration-500"
+          style={{
+            background: 'linear-gradient(180deg, transparent, var(--sl-accent))',
+          }}
+        />
+        <span
+          className="tategaki-rail text-sm font-bold tracking-[0.35em] transition-colors duration-500"
+          style={{
+            color: yatoMode ? 'rgba(252, 165, 165, 0.45)' : 'rgba(186, 230, 253, 0.36)',
+            textShadow: '0 0 18px var(--sl-accent-glow)',
+          }}
+        >
+          {yatoMode ? '夜兎覚醒・吉原炎上' : '銀魂番付・万事屋'}
+        </span>
+        <span
+          className="h-14 w-[2px] rounded-full transition-colors duration-500"
+          style={{
+            background: 'linear-gradient(180deg, var(--sl-accent), transparent)',
+          }}
+        />
+      </aside>
 
       <Header
         activeTab={activeTab}
@@ -620,110 +680,166 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="relative z-10 mx-auto w-full px-4 py-3.5 sm:px-8 lg:px-12 xl:px-16">
-        {activeTab === 'wheel' ? (
-          <WheelPage
-            profile={profile}
-            yatoMode={yatoMode}
-            onShowToast={showToast}
-            onOpenLinkAniList={() => {
-              setLinkAniListOnly(true);
-              setAuthModalOpen(true);
-            }}
-          />
-        ) : loadingList ? (
-          <div className="flex flex-col items-center justify-center py-24 text-slate-400">
-            <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
-            <p className="text-sm">Loading tier list...</p>
-          </div>
-        ) : activeList ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="inline-grid max-w-full items-center">
-                <span
-                  aria-hidden="true"
-                  style={{ fontFamily: 'var(--font-display)' }}
-                  className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-extrabold tracking-tight sm:text-[28px]"
-                >
-                  {activeList.title || 'Untitled Tier List'}
-                </span>
-                <input
-                  size={1}
-                  value={activeList.title}
-                  onChange={(e) => handleTitleChange(e.target.value)}
-                  onBlur={handleTitleBlur}
-                  disabled={readOnly}
-                  style={{ fontFamily: 'var(--font-display)' }}
-                  className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-extrabold tracking-tight text-slate-100 outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-1 focus:ring-white/25 sm:text-[28px]"
-                />
-              </div>
-              {!isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
-                <button
-                  onClick={() => handleDeleteList(activeList.id)}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-medium text-slate-500 transition hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-400"
-                  title="Delete current list"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
-              )}
-              {isGuestShareSession && (
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  Collaborative Guest Edit Mode
-                </div>
-              )}
-            </div>
-
-            <TierBoard
-              mode={activeList.mode}
-              tiers={tiers}
-              items={items}
-              onItemsChange={handleItemsChange}
-              onDeleteItem={handleDeleteItem}
-              onAddTier={handleAddTier}
-              onUpdateTier={handleUpdateTier}
-              onDeleteTier={handleDeleteTier}
-              onReorderTier={handleReorderTier}
-              onAutoArrangeByScore={handleAutoArrangeByScore}
-              onOpenImport={() => setImportModalOpen(true)}
-              readOnly={readOnly}
-            />
-          </div>
-        ) : (
-          <div className="silver-top-hairline flex flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-[#0b0e16]/70 py-24 text-center backdrop-blur-md">
-            <h2
-              style={{ fontFamily: 'var(--font-display)' }}
-              className="text-xl font-bold text-slate-100"
+      <main className="relative z-10 mx-auto w-full px-4 py-4 sm:px-8 lg:px-12 xl:px-16">
+        <AnimatePresence mode="wait">
+          {activeTab === 'wheel' ? (
+            <motion.div
+              key="tab-wheel"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             >
-              {activeMode === 'anilist_score'
-                ? 'No auto-score tier lists yet'
-                : 'No manual tier lists yet'}
-            </h2>
-            <p className="mt-1 max-w-sm text-sm text-slate-400">
-              {activeMode === 'anilist_score'
-                ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
-                : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
-            </p>
-            <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {activeMode === 'manual' ? (
+              <WheelPage
+                profile={profile}
+                yatoMode={yatoMode}
+                onShowToast={showToast}
+                onOpenLinkAniList={() => {
+                  setLinkAniListOnly(true);
+                  setAuthModalOpen(true);
+                }}
+              />
+            </motion.div>
+          ) : loadingList ? (
+            <motion.div
+              key="tab-loading"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="flex flex-col items-center justify-center py-24 text-slate-400"
+            >
+              <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
+              <p className="text-sm">Loading tier list...</p>
+            </motion.div>
+          ) : activeList ? (
+            <motion.div
+              key={`tab-list-${activeList.id}`}
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              className="space-y-3"
+            >
+              {/* Gintama Episode-Title-Card List Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="inline-grid max-w-full items-center">
+                    <span
+                      aria-hidden="true"
+                      style={{ fontFamily: 'var(--font-display)' }}
+                      className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-black uppercase tracking-tight sm:text-3xl"
+                    >
+                      {activeList.title || 'Untitled Tier List'}
+                    </span>
+                    <input
+                      size={1}
+                      value={activeList.title}
+                      onChange={(e) => handleTitleChange(e.target.value)}
+                      onBlur={handleTitleBlur}
+                      disabled={readOnly}
+                      style={{ fontFamily: 'var(--font-display)' }}
+                      className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-black uppercase tracking-tight text-white outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-2 focus:ring-white/25 sm:text-3xl"
+                    />
+                  </div>
+                  {!isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
+                    <button
+                      onClick={() => handleDeleteList(activeList.id)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-400"
+                      title="Delete current list"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
+                  )}
+                  {isGuestShareSession && (
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Collaborative Guest Edit Mode
+                    </div>
+                  )}
+                </div>
+
+                {/* Clickable Gintama-Style Absurd Episode Title Tagline (untruncated!) */}
                 <button
-                  onClick={() => handleCreateList('manual')}
-                  className="btn-silver rounded-xl px-4 py-2 text-sm font-semibold transition"
+                  type="button"
+                  onClick={() =>
+                    setQuoteIdx((i) => (i + 1) % GINTAMA_EPISODE_SUBTITLES.length)
+                  }
+                  title="Click for another episode title"
+                  className="hidden items-center gap-2 rounded-lg border border-white/[0.08] bg-[#0a0e18]/85 px-3.5 py-1.5 text-left transition hover:border-white/25 hover:bg-[#0e1422] lg:inline-flex"
                 >
-                  New Manual Tier List
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: 'var(--sl-accent)',
+                      boxShadow: '0 0 10px var(--sl-accent-glow)',
+                    }}
+                  />
+                  <span
+                    className="text-xs italic tracking-wide text-slate-300"
+                    style={{ fontFamily: 'var(--font-serif-jp)' }}
+                  >
+                    {GINTAMA_EPISODE_SUBTITLES[quoteIdx]}
+                  </span>
                 </button>
-              ) : (
-                <button
-                  onClick={() => handleCreateList('anilist_score')}
-                  className="rounded-xl border border-amber-300/35 bg-amber-400/15 px-4 py-2 text-sm font-semibold text-amber-200 transition hover:bg-amber-400/25"
-                >
-                  New Auto-Score Tier List
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+              </div>
+
+              <TierBoard
+                mode={activeList.mode}
+                tiers={tiers}
+                items={items}
+                onItemsChange={handleItemsChange}
+                onDeleteItem={handleDeleteItem}
+                onAddTier={handleAddTier}
+                onUpdateTier={handleUpdateTier}
+                onDeleteTier={handleDeleteTier}
+                onReorderTier={handleReorderTier}
+                onAutoArrangeByScore={handleAutoArrangeByScore}
+                onOpenImport={() => setImportModalOpen(true)}
+                readOnly={readOnly}
+              />
+            </motion.div>
+          ) : (
+            <motion.div
+              key="tab-empty"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed py-24 text-center"
+            >
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-xl font-black uppercase text-slate-100"
+              >
+                {activeMode === 'anilist_score'
+                  ? 'No auto-score tier lists yet'
+                  : 'No manual tier lists yet'}
+              </h2>
+              <p className="mt-1 max-w-sm text-sm text-slate-400">
+                {activeMode === 'anilist_score'
+                  ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
+                  : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {activeMode === 'manual' ? (
+                  <button
+                    onClick={() => handleCreateList('manual')}
+                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                  >
+                    New Manual Tier List
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleCreateList('anilist_score')}
+                    className="rounded-xl border border-amber-300/40 bg-amber-400/15 px-5 py-2.5 text-sm font-extrabold text-amber-200 transition hover:bg-amber-400/25"
+                  >
+                    New Auto-Score Tier List
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       <AuthModal

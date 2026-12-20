@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
 import {
   Plus,
   Shuffle,
@@ -19,8 +20,9 @@ import {
   User,
   Loader2,
   ExternalLink,
+  Info,
 } from 'lucide-react';
-import type { AniListAnimeEntry, UserProfile, WheelEntry } from '../types';
+import type { AniListAnimeEntry, TierItem, UserProfile, WheelEntry } from '../types';
 import { fetchAniListAnimeList } from '../lib/storage';
 import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -31,6 +33,9 @@ import {
   WHEEL_SOUND_OPTIONS,
   type WheelSoundStyle,
 } from '../lib/wheelSound';
+import { HoloCard } from './HoloCard';
+import { CardInspectModal } from './CardInspectModal';
+import { emitCanvasBurst } from '../lib/canvasFx';
 
 const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
 const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
@@ -159,6 +164,7 @@ export function WheelPage({
     () => localStorage.getItem(PTW_USER_KEY) || profile?.anilist_username || '',
   );
   const [ptwSearch, setPtwSearch] = useState('');
+  const [inspectedPtw, setInspectedPtw] = useState<AniListAnimeEntry | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -180,6 +186,8 @@ export function WheelPage({
   });
   const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
+  const [spinTension, setSpinTension] = useState(false);
+  const [lanternStep, setLanternStep] = useState(0);
   const [pointerTick, setPointerTick] = useState(false);
   const [activePointerEntry, setActivePointerEntry] = useState<WheelEntry | null>(null);
 
@@ -192,6 +200,7 @@ export function WheelPage({
   );
   const [eliminatedEntries, setEliminatedEntries] = useState<WheelEntry[]>([]);
 
+  const wheelContainerRef = useRef<HTMLDivElement | null>(null);
   const rotationRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
   const pointerTimerRef = useRef<number | null>(null);
@@ -337,10 +346,15 @@ export function WheelPage({
       rotationRef.current = currentRot;
       setRotation(currentRot);
 
+      if (t > 0.62 && t < 1) {
+        setSpinTension(true);
+      }
+
       const segNow = findSegmentAtRotation(currentRot);
       if (segNow && segNow.entry.id !== lastSegmentId) {
         lastSegmentId = segNow.entry.id;
         setActivePointerEntry(segNow.entry);
+        setLanternStep((s) => (s + 1) % 24);
         triggerPointerBounce();
         if (!mutedRef.current) {
           playWheelTick(soundStyleRef.current, 1 - t);
@@ -351,19 +365,25 @@ export function WheelPage({
         animFrameRef.current = requestAnimationFrame(step);
       } else {
         setIsSpinning(false);
+        setSpinTension(false);
         const landed = chosenSegment.entry;
         setActivePointerEntry(landed);
 
+        const rect = wheelContainerRef.current?.getBoundingClientRect();
+        const burstX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+        const burstY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+
         if (spinMode === 'elimination' && entries.length > 2) {
           if (!mutedRef.current) playEliminateSound();
+          emitCanvasBurst({ x: burstX, y: burstY, color: '#fb7185', variant: 'f-tier' });
           setEntries((prev) => prev.filter((e) => e.id !== landed.id));
           setEliminatedEntries((prev) => [landed, ...prev]);
           setHistory((prev) => [{ entry: landed, kind: 'eliminated' as const }, ...prev].slice(0, 5));
           setResultModal({ entry: landed, kind: 'eliminated' });
         } else if (spinMode === 'elimination' && entries.length === 2) {
-          // Knock out the landed one — the remaining entry is the Last One Standing!
           const survivor = entries.find((e) => e.id !== landed.id) ?? landed;
           if (!mutedRef.current) playWinnerChime();
+          emitCanvasBurst({ x: burstX, y: burstY, color: survivor.color, variant: 'wheel-win' });
           setEntries([survivor]);
           setEliminatedEntries((prev) => [landed, ...prev]);
           setHistory((prev) =>
@@ -376,6 +396,7 @@ export function WheelPage({
           setResultModal({ entry: survivor, kind: 'survivor' });
         } else {
           if (!mutedRef.current) playWinnerChime();
+          emitCanvasBurst({ x: burstX, y: burstY, color: landed.color, variant: 'wheel-win' });
           setHistory((prev) => [{ entry: landed, kind: 'winner' as const }, ...prev].slice(0, 5));
           setResultModal({ entry: landed, kind: 'winner' });
         }
@@ -530,6 +551,13 @@ export function WheelPage({
       onWheelLabels.has(anime.title.trim().toLowerCase()),
     [onWheelAniListIds, onWheelLabels],
   );
+
+  const handleRemoveFromPtwPool = (anilistId: number) => {
+    setPtwPool((prev) => prev.filter((a) => a.anilist_id !== anilistId));
+    if (inspectedPtw?.anilist_id === anilistId) {
+      setInspectedPtw(null);
+    }
+  };
 
   const handleToggleAnimeOnWheel = (anime: AniListAnimeEntry) => {
     if (isSpinning) return;
@@ -731,9 +759,9 @@ export function WheelPage({
       </div>
 
       {/* Main 3-Column Hub: Left Entries | Center Wheel Stage | Right Plan to Watch Pool */}
-      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+      <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
         {/* LEFT PANEL: Custom Plain-Text Entries & Spin History */}
-        <section className="silver-top-hairline order-2 flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-3.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:order-1 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[310px] xl:shrink-0 2xl:w-[340px]">
+        <section className="manga-panel silver-top-hairline order-2 flex flex-col overflow-hidden rounded-xl p-3.5 xl:order-1 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[310px] xl:shrink-0 2xl:w-[340px]">
           <div className="mb-2.5 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h3
@@ -952,36 +980,55 @@ export function WheelPage({
           )}
         </section>
 
-        {/* CENTER STAGE: THE WHEEL */}
-        <section className="silver-top-hairline order-1 flex min-w-0 flex-1 flex-col items-center justify-center rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 px-4 py-6 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:order-2">
+        {/* CENTER STAGE: THE WHEEL — Kabukichō Fukubiki Arena */}
+        <section className="manga-panel silver-top-hairline relative order-1 flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl px-4 py-6 xl:order-2">
+          {/* Tension vignette tightening during final deceleration */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 transition-opacity duration-500"
+            style={{
+              opacity: spinTension ? 1 : 0,
+              background:
+                'radial-gradient(circle at center, transparent 38%, rgba(0,0,0,0.68) 100%)',
+            }}
+          />
+
           {/* Live Ticker Readout above the pointer */}
-          <div className="mb-4 flex h-10 items-center justify-center">
+          <div className="relative z-10 mb-4 flex h-10 items-center justify-center">
             {activePointerEntry ? (
               <div
-                className="inline-flex max-w-sm items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-bold text-white shadow-lg transition-colors duration-150"
+                className="kinetic-skew inline-flex max-w-sm items-center rounded-lg border-2 px-5 py-1.5 text-sm font-extrabold text-white shadow-lg transition-colors duration-150"
                 style={{
-                  borderColor: isSpinning ? activePointerEntry.color : 'rgba(255,255,255,0.12)',
+                  borderColor: isSpinning ? activePointerEntry.color : 'rgba(255,255,255,0.16)',
                   backgroundColor: isSpinning
-                    ? `color-mix(in srgb, ${activePointerEntry.color} 22%, #0b0e16)`
-                    : 'rgba(255,255,255,0.04)',
+                    ? `color-mix(in srgb, ${activePointerEntry.color} 26%, #070a12)`
+                    : 'rgba(255,255,255,0.05)',
+                  boxShadow: isSpinning
+                    ? `3px 3px 0px ${activePointerEntry.color}`
+                    : '3px 3px 0px rgba(0,0,0,0.6)',
                 }}
               >
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: activePointerEntry.color }}
-                />
-                <span className="truncate">{activePointerEntry.label}</span>
+                <span className="kinetic-unskew inline-flex max-w-full items-center gap-2">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: activePointerEntry.color }}
+                  />
+                  <span className="truncate">{activePointerEntry.label}</span>
+                </span>
               </div>
             ) : (
-              <span className="text-xs text-slate-500">Add entries to spin The Wheel</span>
+              <span className="text-xs text-slate-500">Add entries to spin The Wheel™</span>
             )}
           </div>
 
           {/* Interactive SVG Wheel Container */}
-          <div className="relative flex w-full max-w-[470px] items-center justify-center">
+          <div
+            ref={wheelContainerRef}
+            className="relative z-10 flex w-full max-w-[470px] items-center justify-center"
+          >
             {/* Ambient halo behind wheel */}
             <div
-              className="pointer-events-none absolute inset-6 rounded-full opacity-55 blur-3xl transition-colors duration-700"
+              className="pointer-events-none absolute inset-6 rounded-full opacity-60 blur-3xl transition-colors duration-700"
               style={{
                 background:
                   'radial-gradient(circle, var(--sl-accent-glow) 0%, transparent 70%)',
@@ -992,24 +1039,24 @@ export function WheelPage({
             <div
               className="pointer-events-none absolute -top-2.5 left-1/2 z-30 -translate-x-1/2 origin-top transition-transform duration-75"
               style={{
-                transform: `translateX(-50%) rotate(${pointerTick ? '-20deg' : '0deg'})`,
+                transform: `translateX(-50%) rotate(${pointerTick ? '-22deg' : '0deg'})`,
               }}
             >
               <svg width="38" height="46" viewBox="0 0 38 46" fill="none">
                 <path
                   d="M19 44 L4 11 C2.5 7 5.5 2 10 2 L28 2 C32.5 2 35.5 7 34 11 Z"
                   fill={yatoMode ? '#ef4444' : '#f1f5f9'}
-                  stroke="#06080d"
+                  stroke="#05070c"
                   strokeWidth="2.5"
                 />
-                <circle cx="19" cy="12" r="4" fill="#06080d" />
+                <circle cx="19" cy="12" r="4" fill="#05070c" />
               </svg>
             </div>
 
             {/* SVG Wheel */}
             <svg
               viewBox={`0 0 ${size} ${size}`}
-              className="relative z-10 h-auto w-full select-none drop-shadow-[0_24px_50px_rgba(0,0,0,0.85)]"
+              className="relative z-10 h-auto w-full select-none drop-shadow-[0_24px_50px_rgba(0,0,0,0.9)]"
             >
               <defs>
                 <radialGradient id="wheel-bezel-grad" cx="50%" cy="30%" r="70%">
@@ -1028,15 +1075,39 @@ export function WheelPage({
               <circle
                 cx={cx}
                 cy={cy}
-                r={radius + 16}
+                r={radius + 18}
                 fill="url(#wheel-bezel-grad)"
                 stroke="var(--sl-accent-border)"
                 strokeWidth="2.5"
               />
+
+              {/* 24 Animated Kabukichō Festival Rim Lantern Bulbs */}
+              {Array.from({ length: 24 }, (_, idx) => {
+                const pos = polarToCartesian(cx, cy, radius + 10.5, (idx * 360) / 24);
+                const lit = isSpinning
+                  ? (idx + lanternStep) % 3 === 0
+                  : idx % 2 === 0;
+                return (
+                  <circle
+                    key={idx}
+                    cx={pos.x}
+                    cy={pos.y}
+                    r={lit ? 3.1 : 2.1}
+                    fill={
+                      lit
+                        ? yatoMode
+                          ? '#fca5a5'
+                          : '#bae6fd'
+                        : 'rgba(148, 163, 184, 0.28)'
+                    }
+                  />
+                );
+              })}
+
               <circle
                 cx={cx}
                 cy={cy}
-                r={radius + 6}
+                r={radius + 4}
                 fill="none"
                 stroke="rgba(255,255,255,0.12)"
                 strokeWidth="1.5"
@@ -1178,8 +1249,8 @@ export function WheelPage({
           </div>
         </section>
 
-        {/* RIGHT SIDEBAR: Plan to Watch Pool (matches sticky 3-column Unranked Pool) */}
-        <aside className="silver-top-hairline order-3 flex flex-col overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0b0e16]/94 p-2.5 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.92)] xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[414px] xl:shrink-0">
+        {/* RIGHT SIDEBAR: Plan to Watch Pool (Manga Panel Sticky Sidebar) */}
+        <aside className="manga-panel silver-top-hairline order-3 flex flex-col overflow-hidden rounded-xl p-2.5 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[418px] xl:shrink-0">
           <div className="mb-2 flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 pb-2">
             <div className="flex items-center gap-2">
               <h3
@@ -1262,14 +1333,21 @@ export function WheelPage({
                 {filteredPtwPool.map((anime) => {
                   const active = isAnimeOnWheel(anime);
                   return (
-                    <button
-                      type="button"
+                    <div
                       key={anime.anilist_id}
-                      disabled={isSpinning}
+                      role="button"
+                      tabIndex={0}
+                      aria-disabled={isSpinning}
                       onClick={() => handleToggleAnimeOnWheel(anime)}
-                      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 overflow-hidden rounded-xl border bg-[#111520] text-left sm:h-[154px] sm:w-[112px] ${
-                        active ? 'ring-2' : 'border-white/[0.11]'
-                      }`}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          handleToggleAnimeOnWheel(anime);
+                        }
+                      }}
+                      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
+                        active ? 'ring-2' : 'border-white/[0.14]'
+                      } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
                       style={
                         {
                           '--card-glow': 'var(--sl-accent-soft)',
@@ -1281,7 +1359,11 @@ export function WheelPage({
                             : {}),
                         } as React.CSSProperties
                       }
-                      title={active ? `Remove "${anime.title}" from The Wheel` : `Add "${anime.title}" to The Wheel`}
+                      title={
+                        active
+                          ? `Remove "${anime.title}" from The Wheel™`
+                          : `Add "${anime.title}" to The Wheel™`
+                      }
                     >
                       {anime.cover_url ? (
                         <img
@@ -1299,27 +1381,51 @@ export function WheelPage({
                         </div>
                       )}
 
-                      {/* Status Badge: On Wheel vs Add Hover */}
-                      {active ? (
+                      {/* Top-Left: ON indicator when currently on The Wheel™ */}
+                      {active && (
                         <div
-                          className="absolute top-1.5 right-1.5 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
+                          className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
                           style={{ backgroundColor: 'var(--sl-accent-soft)' }}
                         >
                           <Check className="h-2.5 w-2.5 stroke-[3]" />
                           ON
                         </div>
-                      ) : (
-                        <div className="absolute top-1.5 right-1.5 hidden rounded-md border border-white/15 bg-[#080a10]/90 p-1 text-slate-100 group-hover:block">
-                          <Plus className="h-3 w-3" />
-                        </div>
                       )}
 
-                      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/80 to-transparent px-2 pt-7 pb-2">
+                      {/* Top-Right (hover): Info bubble + Remove from Pool X */}
+                      <div className="absolute top-1.5 right-1.5 z-20 hidden items-center gap-1 group-hover:flex">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInspectedPtw(anime);
+                          }}
+                          className="rounded-full border border-white/20 bg-[#05070c]/92 p-1 text-slate-200 transition-colors hover:border-sky-300/60 hover:bg-sky-500/30 hover:text-white"
+                          title="Anime details"
+                          aria-label={`Inspect ${anime.title}`}
+                        >
+                          <Info className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRemoveFromPtwPool(anime.anilist_id);
+                          }}
+                          className="rounded-md border border-white/15 bg-[#05070c]/92 p-1 text-slate-300 transition-colors hover:border-rose-400/50 hover:bg-rose-600 hover:text-white"
+                          title="Remove from Plan to Watch pool"
+                          aria-label={`Remove ${anime.title} from Plan to Watch pool`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+
+                      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/82 to-transparent px-2 pt-7 pb-2">
                         <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
                           {anime.title}
                         </p>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -1327,6 +1433,67 @@ export function WheelPage({
           </div>
         </aside>
       </div>
+
+      {/* Plan to Watch Anime Details Modal (reuses CardInspectModal with live AniList info) */}
+      <CardInspectModal
+        item={
+          inspectedPtw
+            ? ({
+                id: `ptw-${inspectedPtw.anilist_id}`,
+                list_id: 'wheel',
+                tier_id: null,
+                anilist_id: inspectedPtw.anilist_id,
+                title: inspectedPtw.title,
+                cover_url: inspectedPtw.cover_url,
+                user_score: inspectedPtw.user_score,
+                watch_status: inspectedPtw.watch_status,
+                episodes_watched: inspectedPtw.episodes_watched,
+                total_episodes: inspectedPtw.total_episodes,
+                position: 0,
+              } satisfies TierItem)
+            : null
+        }
+        tiers={[]}
+        onClose={() => setInspectedPtw(null)}
+        onAssignTier={() => {}}
+        onDelete={() => {}}
+        hideTierBadge
+        customFooter={
+          inspectedPtw ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={isSpinning}
+                onClick={() => {
+                  handleToggleAnimeOnWheel(inspectedPtw);
+                  setInspectedPtw(null);
+                }}
+                className="btn-silver inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-45"
+              >
+                {isAnimeOnWheel(inspectedPtw) ? (
+                  <>
+                    <X className="h-3.5 w-3.5" />
+                    Remove from The Wheel™
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-3.5 w-3.5" />
+                    Add to The Wheel™
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleRemoveFromPtwPool(inspectedPtw.anilist_id)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove from Pool
+              </button>
+            </div>
+          ) : null
+        }
+      />
 
       {/* Plan to Watch Importer Modal */}
       {importOpen && (
@@ -1441,14 +1608,20 @@ export function WheelPage({
         </div>
       )}
 
-      {/* Winner / Elimination Result Modal */}
+      {/* Winner / Elimination Result Modal with Framer Motion Spring Slam + 3D Holo Poster */}
       {resultModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.16 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
           onClick={() => setResultModal(null)}
         >
-          <div
-            className="silver-top-hairline relative w-full max-w-md rounded-2xl border border-white/[0.14] bg-[#0b0e16] p-6 text-center shadow-[0_32px_80px_-16px_rgba(0,0,0,0.96)]"
+          <motion.div
+            initial={{ opacity: 0, scale: 0.84, y: 24 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 26 }}
+            className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6 text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -1486,31 +1659,36 @@ export function WheelPage({
               ) : (
                 <>
                   <Trophy className="h-3.5 w-3.5" />
-                  The Wheel Has Spoken
+                  The Wheel™ Has Spoken
                 </>
               )}
             </div>
 
             {resultModal.entry.cover_url ? (
-              <div
-                className="mx-auto mt-2 h-[230px] w-[164px] overflow-hidden rounded-xl border-2 shadow-2xl"
-                style={{
-                  borderColor:
-                    resultModal.kind === 'eliminated' ? '#fb7185' : resultModal.entry.color,
-                  boxShadow:
-                    resultModal.kind === 'eliminated'
-                      ? '0 20px 44px -10px rgba(0,0,0,0.95), 0 0 28px -4px rgba(244,63,94,0.55)'
-                      : `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 32px -4px ${resultModal.entry.color}`,
-                }}
+              <HoloCard
+                intensity={12}
+                className="mx-auto mt-2 h-[244px] w-[174px] rounded-xl"
               >
-                <img
-                  src={resultModal.entry.cover_url}
-                  alt={resultModal.entry.label}
-                  className={`h-full w-full object-cover ${
-                    resultModal.kind === 'eliminated' ? 'grayscale-[45%]' : ''
-                  }`}
-                />
-              </div>
+                <div
+                  className="h-full w-full overflow-hidden rounded-xl border-2 shadow-2xl"
+                  style={{
+                    borderColor:
+                      resultModal.kind === 'eliminated' ? '#fb7185' : resultModal.entry.color,
+                    boxShadow:
+                      resultModal.kind === 'eliminated'
+                        ? '0 20px 44px -10px rgba(0,0,0,0.95), 0 0 28px -4px rgba(244,63,94,0.55)'
+                        : `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 36px -4px ${resultModal.entry.color}`,
+                  }}
+                >
+                  <img
+                    src={resultModal.entry.cover_url}
+                    alt={resultModal.entry.label}
+                    className={`h-full w-full object-cover ${
+                      resultModal.kind === 'eliminated' ? 'grayscale-[45%]' : ''
+                    }`}
+                  />
+                </div>
+              </HoloCard>
             ) : (
               <div
                 className="mx-auto mt-3 flex h-24 w-24 items-center justify-center rounded-2xl border-2 shadow-xl"
@@ -1530,7 +1708,7 @@ export function WheelPage({
             )}
 
             <h3
-              className="mt-4 text-2xl font-extrabold leading-tight text-white"
+              className="mt-4 text-2xl font-black leading-tight text-white"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               {resultModal.entry.label}
@@ -1585,8 +1763,8 @@ export function WheelPage({
                 Done
               </button>
             </div>
-          </div>
-        </div>
+          </motion.div>
+        </motion.div>
       )}
     </div>
   );
