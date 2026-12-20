@@ -39,10 +39,10 @@ import {
   Dices,
 } from 'lucide-react';
 import type { ListMode, TierItem, TierRow } from '../types';
-import { TIER_COLOR_PRESETS } from '../lib/sampleData';
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
+import { TierColorPicker, isDarkHexColor } from './TierColorPicker';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import { playTierDrop } from '../lib/wheelSound';
 
@@ -305,9 +305,11 @@ function DroppableRowContainer({
 function TierLabelInput({
   value,
   onCommit,
+  darkBg = false,
 }: {
   value: string;
   onCommit: (next: string) => void;
+  darkBg?: boolean;
 }) {
   const [draft, setDraft] = useState(value);
 
@@ -332,9 +334,11 @@ function TierLabelInput({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       style={{ fontFamily: 'var(--font-display)' }}
-      className={`w-full resize-none bg-transparent text-center font-extrabold leading-tight tracking-tight text-zinc-950 outline-none placeholder:text-zinc-900/50 focus:rounded focus:bg-black/10 ${
-        isShort ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-lg'
-      }`}
+      className={`w-full resize-none bg-transparent text-center font-extrabold leading-tight tracking-tight outline-none focus:rounded ${
+        darkBg
+          ? 'text-white placeholder:text-white/50 focus:bg-white/15'
+          : 'text-zinc-950 placeholder:text-zinc-900/50 focus:bg-black/10'
+      } ${isShort ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-lg'}`}
     />
   );
 }
@@ -362,6 +366,11 @@ export function TierBoard({
   const [unrankedSearch, setUnrankedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [colorMenuTierId, setColorMenuTierId] = useState<string | null>(null);
+  const [colorAnchorEl, setColorAnchorEl] = useState<HTMLElement | null>(null);
+  const [previewTierColor, setPreviewTierColor] = useState<{
+    tierId: string;
+    color: string;
+  } | null>(null);
   const [rouletteOpen, setRouletteOpen] = useState(false);
   const [inspectedItem, setInspectedItem] = useState<TierItem | null>(null);
   const [dropFx, setDropFx] = useState<DropFxState | null>(null);
@@ -866,10 +875,10 @@ export function TierBoard({
           {mode === 'anilist_score' && !readOnly && (
             <button
               onClick={onAutoArrangeByScore}
-              className="kinetic-skew inline-flex items-center rounded-lg border border-amber-300/40 bg-amber-400/15 px-4 py-2 text-sm font-bold text-amber-200 transition hover:border-amber-300/60 hover:bg-amber-400/25"
+              className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-4 py-2 text-sm font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1]"
             >
               <span className="kinetic-unskew inline-flex items-center gap-2">
-                <RotateCcw className="h-4 w-4" />
+                <RotateCcw className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
                 Re-arrange by Score
               </span>
             </button>
@@ -924,6 +933,9 @@ export function TierBoard({
             {tiers.map((tier, index) => {
               const tierItems = itemsByContainer.get(tier.id) ?? [];
               const kanjiMark = getTierKanji(tier.label, index);
+              const displayColor =
+                previewTierColor?.tierId === tier.id ? previewTierColor.color : tier.color;
+              const darkPlaque = isDarkHexColor(displayColor);
               return (
                 <div
                   key={tier.id}
@@ -934,14 +946,16 @@ export function TierBoard({
                     className={`tier-plaque relative flex w-24 shrink-0 flex-col items-center justify-center overflow-hidden p-2 text-center sm:w-32 ${
                       index === 0 && dropFx?.kind === 'top' ? 's-plaque-celebrate' : ''
                     }`}
-                    style={{ backgroundColor: tier.color }}
+                    style={{ backgroundColor: displayColor }}
                   >
                     <div className="tier-lacquer-grain pointer-events-none absolute inset-0" />
                     {/* Giant ghosted brush-calligraphy kanji stamp behind the tier label */}
                     <span
                       aria-hidden="true"
                       style={{ fontFamily: 'var(--font-brush-jp)' }}
-                      className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[84px] leading-none font-bold text-black/[0.14] select-none sm:text-[104px]"
+                      className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[84px] leading-none font-bold select-none sm:text-[104px] ${
+                        darkPlaque ? 'text-white/[0.16]' : 'text-black/[0.14]'
+                      }`}
                     >
                       {kanjiMark}
                     </span>
@@ -949,7 +963,9 @@ export function TierBoard({
                       {readOnly ? (
                         <span
                           style={{ fontFamily: 'var(--font-display)' }}
-                          className={`font-black leading-tight tracking-tight text-zinc-950 ${
+                          className={`font-black leading-tight tracking-tight ${
+                            darkPlaque ? 'text-white' : 'text-zinc-950'
+                          } ${
                             tier.label.trim().length <= 3
                               ? 'text-3xl sm:text-4xl'
                               : 'text-sm sm:text-lg'
@@ -960,10 +976,15 @@ export function TierBoard({
                       ) : (
                         <TierLabelInput
                           value={tier.label}
+                          darkBg={darkPlaque}
                           onCommit={(label) => onUpdateTier({ ...tier, label })}
                         />
                       )}
-                      <span className="mt-1 text-[13px] font-extrabold tracking-tight text-zinc-950/85 tabular-nums">
+                      <span
+                        className={`mt-1 text-[13px] font-extrabold tracking-tight tabular-nums ${
+                          darkPlaque ? 'text-white/85' : 'text-zinc-950/85'
+                        }`}
+                      >
                         {tierItems.length} {tierItems.length === 1 ? 'show' : 'shows'}
                       </span>
                     </div>
@@ -976,7 +997,7 @@ export function TierBoard({
                   >
                     <DroppableRowContainer
                       id={tier.id}
-                      accentColor={tier.color}
+                      accentColor={displayColor}
                       isDropTarget={Boolean(
                         activeId &&
                           hoveredContainer === tier.id &&
@@ -996,7 +1017,7 @@ export function TierBoard({
                           onInspect={handleInspectItem}
                           readOnly={readOnly}
                           showScore={mode === 'anilist_score'}
-                          accentColor={tier.color}
+                          accentColor={displayColor}
                           dropFx={dropFx?.id === item.id ? dropFx : null}
                           isTopTier={index === 0}
                           disableHolo={Boolean(activeId)}
@@ -1017,11 +1038,26 @@ export function TierBoard({
                         <ArrowUp className="h-3.5 w-3.5" />
                       </button>
                       <button
-                        onClick={() =>
-                          setColorMenuTierId((cur) => (cur === tier.id ? null : tier.id))
-                        }
-                        className="rounded-md p-1 text-slate-500 transition hover:bg-white/[0.07] hover:text-white"
+                        type="button"
+                        onClick={(e) => {
+                          if (colorMenuTierId === tier.id) {
+                            setColorMenuTierId(null);
+                            setColorAnchorEl(null);
+                            setPreviewTierColor(null);
+                          } else {
+                            setColorMenuTierId(tier.id);
+                            setColorAnchorEl(e.currentTarget);
+                            setPreviewTierColor(null);
+                          }
+                        }}
+                        className={`rounded-md p-1 transition hover:bg-white/[0.07] hover:text-white ${
+                          colorMenuTierId === tier.id
+                            ? 'bg-white/[0.1] text-white'
+                            : 'text-slate-500'
+                        }`}
                         title="Change tier color"
+                        aria-label={`Change color for tier ${tier.label}`}
+                        aria-expanded={colorMenuTierId === tier.id}
                       >
                         <Palette className="h-3.5 w-3.5" />
                       </button>
@@ -1040,24 +1076,6 @@ export function TierBoard({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
-
-                      {colorMenuTierId === tier.id && (
-                        <div className="absolute top-1/2 right-12 z-30 grid -translate-y-1/2 grid-cols-3 gap-1.5 rounded-xl border border-white/[0.12] bg-[#0e121b]/95 p-2 shadow-2xl shadow-black/80 backdrop-blur-xl">
-                          {TIER_COLOR_PRESETS.map((preset) => (
-                            <button
-                              key={preset}
-                              onClick={() => {
-                                onUpdateTier({ ...tier, color: preset });
-                                setColorMenuTierId(null);
-                              }}
-                              className={`h-6 w-6 rounded-full border-2 transition hover:scale-110 ${
-                                tier.color === preset ? 'border-white' : 'border-transparent'
-                              }`}
-                              style={{ backgroundColor: preset }}
-                            />
-                          ))}
-                        </div>
-                      )}
                     </div>
                   )}
                 </div>
@@ -1196,6 +1214,38 @@ export function TierBoard({
         onDelete={onDeleteItem}
         readOnly={readOnly}
       />
+
+      {(() => {
+        const activeColorTier = colorMenuTierId
+          ? tiers.find((t) => t.id === colorMenuTierId) ?? null
+          : null;
+        if (!activeColorTier || readOnly) return null;
+        return (
+          <TierColorPicker
+            tierLabel={activeColorTier.label}
+            color={
+              previewTierColor?.tierId === activeColorTier.id
+                ? previewTierColor.color
+                : activeColorTier.color
+            }
+            anchorEl={colorAnchorEl}
+            onPreview={(hex) =>
+              setPreviewTierColor({ tierId: activeColorTier.id, color: hex })
+            }
+            onCommit={(hex) => {
+              setPreviewTierColor(null);
+              if (hex.toLowerCase() !== activeColorTier.color.toLowerCase()) {
+                onUpdateTier({ ...activeColorTier, color: hex });
+              }
+            }}
+            onClose={() => {
+              setColorMenuTierId(null);
+              setColorAnchorEl(null);
+              setPreviewTierColor(null);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }

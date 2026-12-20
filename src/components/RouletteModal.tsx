@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { HoloCard } from './HoloCard';
+import { isDarkHexColor } from './TierColorPicker';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import {
   getSelectedWheelSoundStyle,
@@ -235,7 +236,9 @@ export function RouletteModal({
                         backgroundColor: tier.color,
                         fontFamily: 'var(--font-display)',
                       }}
-                      className="min-w-[44px] rounded-lg px-3 py-2 text-sm font-extrabold text-zinc-950 shadow-md transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 disabled:opacity-40"
+                      className={`min-w-[44px] rounded-lg px-3 py-2 text-sm font-extrabold shadow-md transition hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 disabled:opacity-40 ${
+                        isDarkHexColor(tier.color) ? 'text-white' : 'text-zinc-950'
+                      }`}
                     >
                       {tier.label}
                     </button>

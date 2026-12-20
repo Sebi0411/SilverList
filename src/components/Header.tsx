@@ -39,9 +39,9 @@ interface HeaderProps {
   onSignOut: () => void;
 }
 
-const NAV_TABS: { id: AppTab; label: string; icon: typeof Layers; gold?: boolean }[] = [
+const NAV_TABS: { id: AppTab; label: string; icon: typeof Layers }[] = [
   { id: 'manual', label: 'Manual Tier List', icon: Layers },
-  { id: 'anilist_score', label: 'Auto-Score Tiers', icon: BarChart3, gold: true },
+  { id: 'anilist_score', label: 'Auto-Score Tiers', icon: BarChart3 },
   { id: 'wheel', label: 'The Wheel™', icon: Disc3 },
 ];
 
@@ -185,11 +185,7 @@ export function Header({
                   <motion.span
                     layoutId="activeNavTabPlate"
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                    className={`absolute inset-0 rounded-lg border ${
-                      tab.gold
-                        ? 'border-amber-300/60 bg-amber-400/20 shadow-[0_0_22px_-4px_rgba(251,191,36,0.65)]'
-                        : 'accent-tab-active'
-                    }`}
+                    className="accent-tab-active absolute inset-0 rounded-lg border"
                   />
                 )}
                 <span className="kinetic-unskew relative z-10 inline-flex items-center gap-2">

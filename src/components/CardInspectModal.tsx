@@ -15,6 +15,7 @@ import {
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { HoloCard } from './HoloCard';
+import { isDarkHexColor } from './TierColorPicker';
 
 interface CardInspectModalProps {
   item: TierItem | null;
@@ -187,7 +188,9 @@ export function CardInspectModal({
                 {!hideTierBadge &&
                   (currentTier ? (
                     <span
-                      className="rounded-md px-2.5 py-0.5 text-xs font-extrabold text-zinc-950"
+                      className={`rounded-md px-2.5 py-0.5 text-xs font-extrabold ${
+                        isDarkHexColor(currentTier.color) ? 'text-white' : 'text-zinc-950'
+                      }`}
                       style={{
                         backgroundColor: currentTier.color,
                         fontFamily: 'var(--font-display)',
@@ -364,7 +367,9 @@ export function CardInspectModal({
                               backgroundColor: tier.color,
                               fontFamily: 'var(--font-display)',
                             }}
-                            className={`min-w-[40px] rounded-lg px-3 py-1.5 text-xs font-extrabold text-zinc-950 transition hover:-translate-y-0.5 hover:brightness-110 ${
+                            className={`min-w-[40px] rounded-lg px-3 py-1.5 text-xs font-extrabold transition hover:-translate-y-0.5 hover:brightness-110 ${
+                              isDarkHexColor(tier.color) ? 'text-white' : 'text-zinc-950'
+                            } ${
                               isCurrent ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0b0e16]' : ''
                             }`}
                           >

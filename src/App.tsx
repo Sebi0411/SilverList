@@ -862,7 +862,7 @@ export function App() {
                 ) : (
                   <button
                     onClick={() => handleCreateList('anilist_score')}
-                    className="rounded-xl border border-amber-300/40 bg-amber-400/15 px-5 py-2.5 text-sm font-extrabold text-amber-200 transition hover:bg-amber-400/25"
+                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
                   >
                     New Auto-Score Tier List
                   </button>
