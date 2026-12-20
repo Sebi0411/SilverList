@@ -39,6 +39,7 @@ const PUBLIC_LIST_QUERY = `
               native
             }
             coverImage {
+              extraLarge
               large
               medium
             }
@@ -573,7 +574,11 @@ export async function fetchAniListAnimeList(options: {
       entries.push({
         anilist_id: media.id,
         title: media.title?.english || media.title?.romaji || media.title?.native || 'Untitled',
-        cover_url: media.coverImage?.large || media.coverImage?.medium || null,
+        cover_url:
+          media.coverImage?.extraLarge ||
+          media.coverImage?.large ||
+          media.coverImage?.medium ||
+          null,
         user_score: Math.floor(Number(entry.score ?? 0)),
         watch_status: String(entry.status ?? 'UNKNOWN').toLowerCase(),
         episodes_watched: Number(entry.progress ?? 0),

@@ -36,8 +36,30 @@ type CurtainPhase = 'opening' | 'open' | 'closing';
 
 interface ShowcaseEntry {
   item: TierItem;
+  tierKey: string;
   tierLabel: string;
   tierColor: string;
+}
+
+interface TierBandMeta {
+  tierKey: string;
+  label: string;
+  color: string;
+  count: number;
+  centerY: number;
+  centerZ: number;
+  browseDist: number;
+}
+
+/**
+ * Upgrade AniList cover URLs from `/cover/medium/` (230px) or `/cover/small/` (100px)
+ * to `/cover/large/` (extraLarge, 460px+ HD) for crisp close-up 3D Shrine viewing.
+ */
+function upgradeAniListCoverUrl(url: string): string {
+  return url.replace(
+    /(https:\/\/s\d+\.anilist\.co\/file\/anilistcdn\/media\/anime\/cover\/)(?:medium|small)(\/)/i,
+    '$1large$2',
+  );
 }
 
 /**
@@ -73,8 +95,8 @@ function drawRoundedRectPath(
 }
 
 /**
- * Draw full-bleed cover art + crisp top-left tier badge (no anime title text!)
- * onto a 512x720 poster canvas used as a live 3D CanvasTexture.
+ * Draw full-bleed HD cover art + crisp top-left tier badge (no anime title text!)
+ * onto a high-res 768x1080 poster canvas used as a live 3D CanvasTexture.
  */
 function renderPosterCanvas(
   canvas: HTMLCanvasElement,
@@ -84,9 +106,12 @@ function renderPosterCanvas(
 ) {
   const w = canvas.width;
   const h = canvas.height;
+  const s = w / 512;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.clearRect(0, 0, w, h);
 
   // Base obsidian backdrop
@@ -118,20 +143,20 @@ function renderPosterCanvas(
     ctx.drawImage(coverImage, offsetX, offsetY, drawW, drawH);
 
     // Subtle top-left readability vignette behind the tier badge
-    const cornerGlow = ctx.createRadialGradient(0, 0, 10, 0, 0, 210);
+    const cornerGlow = ctx.createRadialGradient(0, 0, 10 * s, 0, 0, 210 * s);
     cornerGlow.addColorStop(0, 'rgba(4, 6, 12, 0.58)');
     cornerGlow.addColorStop(1, 'rgba(4, 6, 12, 0)');
     ctx.fillStyle = cornerGlow;
-    ctx.fillRect(0, 0, 240, 240);
+    ctx.fillRect(0, 0, 240 * s, 240 * s);
   } else {
     // Clean minimal placeholder shimmer while image loads (no title clutter)
     ctx.save();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(24, 24, w - 48, h - 48);
+    ctx.lineWidth = 2 * s;
+    ctx.strokeRect(24 * s, 24 * s, w - 48 * s, h - 48 * s);
     ctx.fillStyle = tierColor;
     ctx.globalAlpha = 0.25;
-    ctx.font = '900 160px Outfit, sans-serif';
+    ctx.font = `900 ${Math.round(160 * s)}px Outfit, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(tierLabel.slice(0, 3), w / 2, h / 2);
@@ -142,37 +167,37 @@ function renderPosterCanvas(
   ctx.save();
   ctx.strokeStyle = tierColor;
   ctx.globalAlpha = 0.85;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(4, 4, w - 8, h - 8);
+  ctx.lineWidth = 8 * s;
+  ctx.strokeRect(4 * s, 4 * s, w - 8 * s, h - 8 * s);
   ctx.restore();
 
   // Sharp Tier Badge in top-left corner (only badge, no title text)
   const labelText = tierLabel.trim().slice(0, 4) || '★';
   ctx.save();
-  ctx.font = '900 44px Outfit, Inter, sans-serif';
+  ctx.font = `900 ${Math.round(44 * s)}px Outfit, Inter, sans-serif`;
   const textWidth = ctx.measureText(labelText).width;
-  const badgeW = Math.max(76, textWidth + 36);
-  const badgeH = 66;
-  const badgeX = 22;
-  const badgeY = 22;
+  const badgeW = Math.max(76 * s, textWidth + 36 * s);
+  const badgeH = 66 * s;
+  const badgeX = 22 * s;
+  const badgeY = 22 * s;
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 5;
-  drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 14);
+  ctx.shadowBlur = 18 * s;
+  ctx.shadowOffsetY = 5 * s;
+  drawRoundedRectPath(ctx, badgeX, badgeY, badgeW, badgeH, 14 * s);
   ctx.fillStyle = tierColor;
   ctx.fill();
 
   ctx.shadowBlur = 0;
   ctx.shadowOffsetY = 0;
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3 * s;
   ctx.stroke();
 
   ctx.fillStyle = '#090b10';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(labelText, badgeX + badgeW / 2, badgeY + badgeH / 2 + 2);
+  ctx.fillText(labelText, badgeX + badgeW / 2, badgeY + badgeH / 2 + 2 * s);
   ctx.restore();
 }
 
@@ -220,13 +245,6 @@ function createPaperLanternTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
-}
-
-/** Shortest signed angular delta (-PI to PI) so 360° camera glides smoothly without spinning backward. */
-function shortestAngleDelta(from: number, to: number): number {
-  let diff = ((to - from + Math.PI) % (Math.PI * 2)) - Math.PI;
-  if (diff < -Math.PI) diff += Math.PI * 2;
-  return diff;
 }
 
 const WATER_VERTEX_SHADER = `
@@ -323,6 +341,7 @@ export default function CurtainCallModal({
   const [curtainPhase, setCurtainPhase] = useState<CurtainPhase>('opening');
   const [filter, setFilter] = useState<GalleryFilter>('top');
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const [activeTierKey, setActiveTierKey] = useState<string | null>(null);
   const [autoTour, setAutoTour] = useState(false);
   const [muted, setMuted] = useState(false);
   const [liveDetails, setLiveDetails] = useState<AniListMediaDetails | null>(null);
@@ -330,6 +349,8 @@ export default function CurtainCallModal({
   // Refs synced into the Three.js rAF loop so the WebGL scene never restarts on UI changes
   const focusedIdxRef = useRef<number | null>(null);
   focusedIdxRef.current = focusedIndex;
+  const activeTierKeyRef = useRef<string | null>(null);
+  activeTierKeyRef.current = activeTierKey;
   const autoTourRef = useRef(false);
   autoTourRef.current = autoTour;
   const yatoRef = useRef(yatoMode);
@@ -358,7 +379,12 @@ export default function CurtainCallModal({
         .filter((i) => i.tier_id === tier.id)
         .sort((a, b) => a.position - b.position);
       for (const item of inTier) {
-        ranked.push({ item, tierLabel: tier.label, tierColor: tier.color });
+        ranked.push({
+          item,
+          tierKey: tier.id,
+          tierLabel: tier.label,
+          tierColor: tier.color,
+        });
       }
     }
 
@@ -366,21 +392,160 @@ export default function CurtainCallModal({
     if (ranked.length === 0) {
       const anyRanked = items
         .filter((i) => i.tier_id && tierMap.has(i.tier_id))
-        .slice(0, 16)
+        .slice(0, 24)
         .map((item) => {
           const t = tierMap.get(item.tier_id!)!;
-          return { item, tierLabel: t.label, tierColor: t.color };
+          return { item, tierKey: t.id, tierLabel: t.label, tierColor: t.color };
         });
       if (anyRanked.length > 0) return anyRanked;
       return items.slice(0, 12).map((item) => ({
         item,
+        tierKey: '__unranked__',
         tierLabel: '★',
         tierColor: '#7dd3fc',
       }));
     }
 
-    return ranked.slice(0, 48);
+    return ranked.slice(0, 66);
   }, [tiers, items, filter]);
+
+  // Pre-compute curved stepped amphitheater rows grouped cleanly by tier — every card visible from the front!
+  const amphitheaterLayout = useMemo(() => {
+    const MAX_PER_ROW = 11;
+    const cardSpacing = 2.48;
+    const rowStepY = 3.12;
+    const rowStepZ = 1.38;
+    const bottomY = 0.55;
+
+    const tierGroups: {
+      tierKey: string;
+      label: string;
+      color: string;
+      indices: number[];
+    }[] = [];
+
+    entries.forEach((entry, idx) => {
+      const existing = tierGroups[tierGroups.length - 1];
+      if (existing && existing.tierKey === entry.tierKey) {
+        existing.indices.push(idx);
+      } else {
+        tierGroups.push({
+          tierKey: entry.tierKey,
+          label: entry.tierLabel,
+          color: entry.tierColor,
+          indices: [idx],
+        });
+      }
+    });
+
+    interface PackedRow {
+      tierKey: string;
+      indices: number[];
+    }
+    const rows: PackedRow[] = [];
+
+    for (const group of tierGroups) {
+      const n = group.indices.length;
+      const numRows = Math.max(1, Math.ceil(n / MAX_PER_ROW));
+      const perRow = Math.ceil(n / numRows);
+      for (let r = 0; r < numRows; r++) {
+        const slice = group.indices.slice(r * perRow, (r + 1) * perRow);
+        if (slice.length > 0) {
+          rows.push({ tierKey: group.tierKey, indices: slice });
+        }
+      }
+    }
+
+    const totalRows = Math.max(1, rows.length);
+    const maxCols = rows.reduce((m, r) => Math.max(m, r.indices.length), 1);
+    const curveRadius = Math.max(20, maxCols * cardSpacing * 1.05);
+
+    const placements: {
+      entryIndex: number;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      rowFromBottom: number;
+    }[] = new Array(entries.length);
+
+    const tierYAccum = new Map<
+      string,
+      { minY: number; maxY: number; sumZ: number; maxCols: number; rows: number }
+    >();
+
+    rows.forEach((row, topRowIdx) => {
+      const rowFromBottom = totalRows - 1 - topRowIdx;
+      const y = bottomY + rowFromBottom * rowStepY;
+      const rowR = curveRadius + rowFromBottom * rowStepZ;
+      const cols = row.indices.length;
+      const stepAngle = cardSpacing / curveRadius;
+
+      const midZ = -rowR + curveRadius - 2.2;
+      const prev = tierYAccum.get(row.tierKey);
+      if (prev) {
+        prev.minY = Math.min(prev.minY, y);
+        prev.maxY = Math.max(prev.maxY, y);
+        prev.sumZ += midZ;
+        prev.maxCols = Math.max(prev.maxCols, cols);
+        prev.rows += 1;
+      } else {
+        tierYAccum.set(row.tierKey, {
+          minY: y,
+          maxY: y,
+          sumZ: midZ,
+          maxCols: cols,
+          rows: 1,
+        });
+      }
+
+      row.indices.forEach((entryIndex, colIdx) => {
+        const angle = (colIdx - (cols - 1) / 2) * stepAngle;
+        const x = Math.sin(angle) * rowR;
+        const z = -Math.cos(angle) * rowR + curveRadius - 2.2;
+        const yaw = -angle;
+        placements[entryIndex] = { entryIndex, x, y, z, yaw, rowFromBottom };
+      });
+    });
+
+    const tierBands: TierBandMeta[] = tierGroups.map((g) => {
+      const stats = tierYAccum.get(g.tierKey)!;
+      const centerY = (stats.minY + stats.maxY) * 0.5;
+      const centerZ = stats.sumZ / stats.rows;
+      const bandWidth = Math.max(1, stats.maxCols) * cardSpacing;
+      const bandHeight = stats.rows * rowStepY + 1.2;
+      const browseDist = Math.max(10.5, bandWidth * 0.62, bandHeight * 1.65);
+      return {
+        tierKey: g.tierKey,
+        label: g.label,
+        color: g.color,
+        count: g.indices.length,
+        centerY,
+        centerZ,
+        browseDist,
+      };
+    });
+
+    const topCenterY = bottomY + (totalRows - 1) * rowStepY;
+    const midY = (bottomY + topCenterY) * 0.5;
+    const totalHeight = topCenterY - bottomY + 3.2;
+    const maxRowWidth = Math.max(1, maxCols) * cardSpacing + 1.5;
+    const backRowZ = -(totalRows - 1) * rowStepZ - 2.2;
+
+    return {
+      placements,
+      tierBands,
+      totalRows,
+      maxCols,
+      curveRadius,
+      bottomY,
+      topCenterY,
+      midY,
+      totalHeight,
+      maxRowWidth,
+      backRowZ,
+    };
+  }, [entries]);
 
   const focusedEntry = focusedIndex !== null ? entries[focusedIndex] ?? null : null;
 
@@ -402,9 +567,10 @@ export default function CurtainCallModal({
     }, 760);
   }, [onClose]);
 
-  // Reset focus cleanly when filter changes
+  // Reset focus & tier jump cleanly when filter changes
   useEffect(() => {
     setFocusedIndex(null);
+    setActiveTierKey(null);
   }, [filter]);
 
   // Silver-mode opening curtain choreography + Kabuki clack + ambient koto score
@@ -501,41 +667,44 @@ export default function CurtainCallModal({
         e.preventDefault();
         setAutoTour(false);
         setFocusedIndex(null);
+        setActiveTierKey(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, entries.length, handleRequestClose]);
 
-  // ================= THREE.JS 3D WEBGL SCENE =================
+  // ================= THREE.JS 3D WEBGL SCENE (CURVED MULTI-TIER AMPHITHEATER) =================
   useEffect(() => {
     if (!isOpen) return;
     const container = mountRef.current;
     if (!container) return;
 
-    const count = entries.length;
-    // Small groups (<= 9): sweeping concave arc framing the Torii & Moon behind.
-    // Large groups (> 9): full 360° outward-facing sanctuary circle around the central Torii gate.
-    const isFullCircle = count > 9;
+    const {
+      placements,
+      tierBands,
+      totalRows,
+      topCenterY,
+      midY,
+      totalHeight,
+      maxRowWidth,
+      backRowZ,
+    } = amphitheaterLayout;
+    const tierBandMap = new Map(tierBands.map((b) => [b.tierKey, b]));
 
     const cardWidth = 1.85;
     const cardHeight = 2.6;
     const cardDepth = 0.16;
-    const cardSpacing = 2.85; // Generous open gap (~1.0 unit) between every pair of cards!
-
-    const ringRadius = isFullCircle
-      ? Math.max(7.6, (count * cardSpacing) / (Math.PI * 2))
-      : Math.max(9.0, (Math.max(count - 1, 1) * cardSpacing) / (Math.PI * 0.72));
+    const topEdgeY = topCenterY + cardHeight * 0.5;
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#04060b');
-    // Keep fog gentle and scaled to ringRadius so far cards remain crisp
-    scene.fog = new THREE.FogExp2('#04060b', isFullCircle ? 0.0085 : 0.015);
+    scene.fog = new THREE.FogExp2('#04060b', totalRows > 2 ? 0.0075 : 0.0135);
 
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 220);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 260);
 
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -554,28 +723,28 @@ export default function CurtainCallModal({
     const disposables: { dispose: () => void }[] = [];
     let isDisposed = false;
 
-    // Balanced lighting so full-bleed cover art pops vividly from every 360° angle
+    // Balanced lighting
     const ambientLight = new THREE.AmbientLight('#cbd5e1', 0.95);
     scene.add(ambientLight);
 
     const keyLight = new THREE.DirectionalLight('#bae6fd', 1.45);
-    keyLight.position.set(12, 16, 14);
+    keyLight.position.set(12, topEdgeY + 14, 18);
     scene.add(keyLight);
 
     const fillLight = new THREE.DirectionalLight('#94a3b8', 0.75);
-    fillLight.position.set(-14, 10, -14);
+    fillLight.position.set(-14, topEdgeY + 8, -14);
     scene.add(fillLight);
 
-    const rimLight = new THREE.PointLight('#38bdf8', 4.2, ringRadius * 3.5);
-    rimLight.position.set(0, 4.5, isFullCircle ? 0 : -ringRadius - 6);
+    const rimLight = new THREE.PointLight('#38bdf8', 4.2, Math.max(45, totalHeight * 4));
+    rimLight.position.set(0, midY + 4, backRowZ - 14);
     scene.add(rimLight);
 
-    // 1. Giant 3D Moon / Yoshiwara Blood-Moon Halo Shader (billboards gently toward camera in 360° mode)
+    // 1. Giant 3D Moon / Yoshiwara Blood-Moon Halo Shader rising above the Torii arch
     const moonUniforms = {
       uColor: { value: new THREE.Color(yatoRef.current ? '#ef4444' : '#7dd3fc') },
       uTime: { value: 0 },
     };
-    const moonSize = isFullCircle ? 26 : 19;
+    const moonSize = totalRows === 1 ? 19 : Math.min(34, 17 + totalRows * 2.6);
     const moonGeo = new THREE.PlaneGeometry(moonSize, moonSize);
     const moonMat = new THREE.ShaderMaterial({
       uniforms: moonUniforms,
@@ -586,7 +755,11 @@ export default function CurtainCallModal({
       blending: THREE.AdditiveBlending,
     });
     const moonMesh = new THREE.Mesh(moonGeo, moonMat);
-    moonMesh.position.set(0, isFullCircle ? 15 : 6.2, isFullCircle ? -ringRadius - 32 : -30);
+    moonMesh.position.set(
+      0,
+      totalRows === 1 ? 6.2 : topEdgeY + 5.6,
+      totalRows === 1 ? -30 : backRowZ - 30,
+    );
     scene.add(moonMesh);
     disposables.push(moonGeo, moonMat);
 
@@ -619,7 +792,9 @@ export default function CurtainCallModal({
       emissiveIntensity: 0.42,
     });
 
-    const toriiScale = isFullCircle ? Math.min(1.35, Math.max(0.95, ringRadius / 10.5)) : 1.04;
+    // Scale the Torii gate so its lintel & hanging lanterns rise majestically above the top S-Tier row
+    const toriiScale =
+      totalRows === 1 ? 1.04 : Math.max(1.22, Math.min(3.1, (topEdgeY + 6.4) / 7.46));
     const pillarGeo = new THREE.CylinderGeometry(0.25, 0.32, 9.2, 16);
     const leftPillar = new THREE.Mesh(pillarGeo, toriiMat);
     leftPillar.position.set(-4.2, 2.4, 0);
@@ -680,7 +855,7 @@ export default function CurtainCallModal({
       toriiLight,
     );
     toriiGroup.scale.setScalar(toriiScale);
-    toriiGroup.position.set(0, -2.2, isFullCircle ? 0 : -15.5);
+    toriiGroup.position.set(0, -2.2, totalRows === 1 ? -15.5 : backRowZ - 12.5);
     scene.add(toriiGroup);
     disposables.push(
       pillarGeo,
@@ -818,28 +993,16 @@ export default function CurtainCallModal({
     const FLOATING_LANTERN_COUNT = 8;
     for (let i = 0; i < FLOATING_LANTERN_COUNT; i++) {
       const frac = i / FLOATING_LANTERN_COUNT;
-      let orbitAngle = frac * Math.PI * 2 + 0.35;
-      let orbitR = 0;
-      let y = 0;
-      let x = 0;
-      let z = 0;
+      const horizonSpan = Math.max(46, maxRowWidth * 2.1);
+      const rawX = (frac - 0.5) * horizonSpan;
+      // Keep the direct moon / Torii arch center open so distant lanterns frame left & right gracefully
+      const clearCenter = Math.max(8, toriiScale * 6.5);
+      const x =
+        Math.abs(rawX) < clearCenter ? (rawX < 0 ? -clearCenter - 2 : clearCenter + 2) : rawX;
+      const z = (totalRows === 1 ? -24 : backRowZ - 22) - (i % 3) * 6;
+      const y = 3.8 + (i % 4) * Math.max(2.0, totalHeight * 0.24);
 
-      if (isFullCircle) {
-        // Strictly far outside the ring in the distant night sky (never inside near the Torii or cards)
-        orbitR = ringRadius + 15 + (i % 3) * 4.5;
-        y = 4.6 + (i % 4) * 2.1;
-        x = Math.sin(orbitAngle) * orbitR;
-        z = Math.cos(orbitAngle) * orbitR;
-      } else {
-        // Distant horizon framing far behind the Torii gate
-        const spreadX = (frac - 0.5) * 46;
-        // Keep the direct moon center open so lanterns frame the left/right edges gracefully
-        x = Math.abs(spreadX) < 7 ? (spreadX < 0 ? -9 : 9) : spreadX;
-        z = -24 - (i % 3) * 5.5;
-        y = 3.8 + (i % 4) * 2.0;
-      }
-
-      const scale = 0.62 + (i % 3) * 0.14;
+      const scale = (0.62 + (i % 3) * 0.14) * Math.min(1.45, 0.9 + totalRows * 0.1);
       const { assembly, glowMat } = createLanternAssembly(scale, false, true);
       assembly.position.set(x, y, z);
       scene.add(assembly);
@@ -848,18 +1011,18 @@ export default function CurtainCallModal({
         group: assembly,
         glowMat,
         basePos: new THREE.Vector3(x, y, z),
-        orbitAngle,
-        orbitR,
+        orbitAngle: 0,
+        orbitR: 0,
         speed: 0.018 + (i % 3) * 0.008,
         phase: i * 1.61,
       });
     }
 
     // 3. Rippling Obsidian Mirror Water Floor (Custom GLSL Shader)
-    const waterSize = Math.max(120, ringRadius * 7);
+    const waterSize = Math.max(140, maxRowWidth * 6);
     const waterUniforms = {
       uTime: { value: 0 },
-      uRingRadius: { value: isFullCircle ? ringRadius : 8.5 },
+      uRingRadius: { value: Math.max(8.5, maxRowWidth * 0.42) },
       uMoonColor: { value: new THREE.Color(yatoRef.current ? '#ef4444' : '#7dd3fc') },
       uAccentColor: { value: new THREE.Color(yatoRef.current ? '#dc2626' : '#38bdf8') },
     };
@@ -917,57 +1080,37 @@ export default function CurtainCallModal({
       rimMat: THREE.MeshBasicMaterial;
       basePos: THREE.Vector3;
       baseYaw: number;
-      ringAngle: number;
       phase: number;
     }
 
     const monoliths: MonolithHandle[] = [];
     const clickableMeshes: THREE.Object3D[] = [];
 
-    const arcSpan =
-      count <= 1 ? 0 : Math.min(Math.PI * 0.72, (count - 1) * (cardSpacing / ringRadius));
-
     entries.forEach((entry, idx) => {
-      let x = 0;
-      let z = 0;
-      let y = 0.6;
-      let yaw = 0;
-      let ringAngle = 0;
-
-      if (isFullCircle) {
-        // Full 360° circular sanctuary facing OUTWARD from center (0, 0, 0)
-        // Guarantees 100% unobstructed viewing & clicking from outside the ring!
-        ringAngle = (idx / count) * Math.PI * 2;
-        x = Math.sin(ringAngle) * ringRadius;
-        z = Math.cos(ringAngle) * ringRadius;
-        y = 0.65;
-        yaw = ringAngle;
-      } else {
-        // Concave cinema arc wrapping gently around the front viewer (+Z), framing Torii & Moon behind
-        const t = count <= 1 ? 0.5 : idx / (count - 1);
-        ringAngle = (t - 0.5) * arcSpan;
-        x = Math.sin(ringAngle) * ringRadius;
-        z = -Math.cos(ringAngle) * ringRadius + ringRadius - 2.6;
-        y = 0.62 + (1 - Math.cos(ringAngle)) * 0.2;
-        yaw = -ringAngle;
-      }
+      const place = placements[idx];
+      const { x, y, z, yaw, rowFromBottom } = place;
 
       const holder = new THREE.Group();
       holder.position.set(x, y, z);
       holder.rotation.y = yaw;
 
-      // Single crisp CanvasTexture per card (cover art + tier badge, zero title text)
+      // Single crisp HD CanvasTexture per card (extraLarge cover art + tier badge, zero title text)
       const posterCanvas = document.createElement('canvas');
-      posterCanvas.width = 512;
-      posterCanvas.height = 720;
+      posterCanvas.width = 768;
+      posterCanvas.height = 1080;
       renderPosterCanvas(posterCanvas, entry.tierLabel, entry.tierColor, null);
 
       const posterTex = new THREE.CanvasTexture(posterCanvas);
       posterTex.colorSpace = THREE.SRGBColorSpace;
-      posterTex.anisotropy = Math.min(8, maxAniso);
+      posterTex.minFilter = THREE.LinearMipmapLinearFilter;
+      posterTex.magFilter = THREE.LinearFilter;
+      posterTex.generateMipmaps = true;
+      posterTex.anisotropy = Math.min(16, maxAniso);
       disposables.push(posterTex);
 
       if (entry.item.cover_url) {
+        const hdUrl = upgradeAniListCoverUrl(entry.item.cover_url);
+        let triedFallback = false;
         const img = new Image();
         img.crossOrigin = 'anonymous';
         img.decoding = 'async';
@@ -976,7 +1119,12 @@ export default function CurtainCallModal({
           renderPosterCanvas(posterCanvas, entry.tierLabel, entry.tierColor, img);
           posterTex.needsUpdate = true;
         };
-        img.src = withCorsCacheBuster(entry.item.cover_url);
+        img.onerror = () => {
+          if (isDisposed || triedFallback || hdUrl === entry.item.cover_url) return;
+          triedFallback = true;
+          img.src = withCorsCacheBuster(entry.item.cover_url!);
+        };
+        img.src = withCorsCacheBuster(hdUrl);
       }
 
       // True 1:1 vivid cover brightness matching the 2D TierBoard cards from every 360° angle
@@ -1020,20 +1168,22 @@ export default function CurtainCallModal({
       rightBar.position.x = cardWidth / 2 + edgeThickness / 2;
       holder.add(topBar, bottomBar, leftBar, rightBar);
 
-      // Inverted shimmering reflection on the obsidian mirror lake (always drawn over water via renderOrder)
-      const reflMat = new THREE.MeshBasicMaterial({
-        map: posterTex,
-        transparent: true,
-        opacity: 0.18,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      });
-      disposables.push(reflMat);
-      const reflMesh = new THREE.Mesh(reflGeo, reflMat);
-      reflMesh.position.y = -cardHeight - 1.5;
-      reflMesh.scale.y = -1;
-      reflMesh.renderOrder = 2;
-      holder.add(reflMesh);
+      // Only the bottom terrace row directly above the mirror lake casts inverted water reflections
+      if (rowFromBottom === 0) {
+        const reflMat = new THREE.MeshBasicMaterial({
+          map: posterTex,
+          transparent: true,
+          opacity: 0.18,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        disposables.push(reflMat);
+        const reflMesh = new THREE.Mesh(reflGeo, reflMat);
+        reflMesh.position.y = -cardHeight - 1.5;
+        reflMesh.scale.y = -1;
+        reflMesh.renderOrder = 2;
+        holder.add(reflMesh);
+      }
 
       monolithGroup.add(holder);
       monoliths.push({
@@ -1043,21 +1193,21 @@ export default function CurtainCallModal({
         rimMat,
         basePos: new THREE.Vector3(x, y, z),
         baseYaw: yaw,
-        ringAngle,
         phase: idx * 0.72,
       });
     });
 
     // 5. 600 Real 3D Volumetric Depth-Sorted Particles (Silver Motes ↔ Yoshiwara Embers)
     const PARTICLE_COUNT = 600;
-    const pSpread = Math.max(42, ringRadius * 3.4);
+    const pSpread = Math.max(46, maxRowWidth * 2.2);
+    const pMaxY = Math.max(18, topEdgeY + 12);
     const pPositions = new Float32Array(PARTICLE_COUNT * 3);
     const pSpeeds = new Float32Array(PARTICLE_COUNT);
     const pPhases = new Float32Array(PARTICLE_COUNT);
     for (let i = 0; i < PARTICLE_COUNT; i++) {
       pPositions[i * 3] = (Math.random() - 0.5) * pSpread;
-      pPositions[i * 3 + 1] = -2 + Math.random() * 18;
-      pPositions[i * 3 + 2] = (Math.random() - 0.5) * pSpread;
+      pPositions[i * 3 + 1] = -2 + Math.random() * (pMaxY + 2);
+      pPositions[i * 3 + 2] = backRowZ - 14 + Math.random() * (pSpread * 0.9);
       pSpeeds[i] = 0.35 + Math.random() * 0.75;
       pPhases[i] = Math.random() * Math.PI * 2;
     }
@@ -1077,25 +1227,28 @@ export default function CurtainCallModal({
     scene.add(particlePoints);
     disposables.push(pGeo, pMat);
 
-    // ================= CAMERA ORBIT + PERIMETER FOCUS + FRONT-FACE RAYCAST =================
-    const minOrbitDist = isFullCircle ? ringRadius + 3.8 : 6.2;
-    const maxOrbitDist = isFullCircle ? ringRadius + 24 : 20;
-    const defaultOrbitDist = isFullCircle
-      ? ringRadius + Math.max(7.2, Math.min(11.5, ringRadius * 0.62))
-      : Math.max(9.8, Math.min(14.5, count * 0.55 + 8.5));
+    // ================= AUTO-FRAMED AMPHITHEATER CAMERA + TIER ELEVATOR + RAYCAST =================
+    const vFovRad = (camera.fov * Math.PI) / 180;
+    const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * (width / height));
+    const fitHeightDist = ((totalHeight + 2.4) * 0.58) / Math.tan(vFovRad / 2);
+    const fitWidthDist = ((maxRowWidth + 2.0) * 0.55) / Math.tan(hFovRad / 2);
+    const defaultOrbitDist = Math.max(10.5, fitHeightDist, fitWidthDist);
+    const minOrbitDist = 6.2;
+    const maxOrbitDist = Math.max(24, defaultOrbitDist * 1.55);
 
+    const overviewFocusZ = (backRowZ - 2.2) * 0.5;
     let orbitYaw = 0;
-    let orbitPitch = isFullCircle ? 0.14 : 0.08;
+    let orbitPitch = totalRows > 1 ? 0.03 : 0.08;
     let orbitDist = defaultOrbitDist;
     let targetOrbitYaw = orbitYaw;
     let targetOrbitPitch = orbitPitch;
     let targetOrbitDist = orbitDist;
 
-    // Initial camera placement outside the ring / in front of the arc
+    // Initial camera placement framing the entire curved amphitheater cleanly from the front
     camera.position.set(
-      Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
-      1.6 + Math.sin(orbitPitch) * orbitDist,
-      Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist,
+      0,
+      midY + 0.6 + Math.sin(orbitPitch) * orbitDist,
+      overviewFocusZ + Math.cos(orbitPitch) * orbitDist,
     );
 
     let pointerParallaxX = 0;
@@ -1133,12 +1286,9 @@ export default function CurtainCallModal({
       }
       lastX = e.clientX;
       lastY = e.clientY;
-      // Full unrestricted 360° horizontal rotation in circle mode, generous arc drag in arc mode
-      targetOrbitYaw -= dx * 0.0052;
-      if (!isFullCircle) {
-        targetOrbitYaw = Math.max(-1.05, Math.min(1.05, targetOrbitYaw));
-      }
-      targetOrbitPitch = Math.max(-0.08, Math.min(0.48, targetOrbitPitch + dy * 0.0032));
+      // Gentle front-hemisphere showcase orbit so every card stays face-on (no endless spinning)
+      targetOrbitYaw = Math.max(-0.82, Math.min(0.82, targetOrbitYaw - dx * 0.0042));
+      targetOrbitPitch = Math.max(-0.22, Math.min(0.42, targetOrbitPitch + dy * 0.0032));
     };
 
     const hitForward = new THREE.Vector3();
@@ -1277,31 +1427,28 @@ export default function CurtainCallModal({
 
       // Animate distant background paper lanterns (slow serene horizon drift)
       for (const fl of floatingLanterns) {
-        if (isFullCircle) {
-          const a = fl.orbitAngle + elapsed * fl.speed;
-          fl.group.position.x = Math.sin(a) * fl.orbitR;
-          fl.group.position.z = Math.cos(a) * fl.orbitR;
-        } else {
-          fl.group.position.x = fl.basePos.x + Math.sin(elapsed * 0.35 + fl.phase) * 0.85;
-          fl.group.position.z = fl.basePos.z + Math.cos(elapsed * 0.28 + fl.phase) * 0.6;
-        }
-        fl.group.position.y = fl.basePos.y + Math.sin(elapsed * 0.75 + fl.phase) * 0.3;
+        fl.group.position.x = fl.basePos.x + Math.sin(elapsed * 0.32 + fl.phase) * 0.9;
+        fl.group.position.z = fl.basePos.z + Math.cos(elapsed * 0.25 + fl.phase) * 0.6;
+        fl.group.position.y = fl.basePos.y + Math.sin(elapsed * 0.72 + fl.phase) * 0.35;
         fl.group.rotation.z = Math.sin(elapsed * 0.95 + fl.phase) * 0.04;
         fl.glowMat.color.lerp(targetLanternGlow, colorLerp);
         fl.glowMat.opacity = 0.26 + Math.sin(elapsed * 2.4 + fl.phase) * 0.06;
       }
 
       const curFocused = focusedIdxRef.current;
+      const curTierBand = activeTierKeyRef.current
+        ? tierBandMap.get(activeTierKeyRef.current) ?? null
+        : null;
       const camSmooth = 1 - Math.exp(-5.0 * dt);
 
       // Animate floating monoliths
       for (const m of monoliths) {
         const isHero = curFocused === m.index;
-        const bob = Math.sin(elapsed * 1.15 + m.phase) * 0.09;
-        const targetY = m.basePos.y + bob + (isHero ? 0.25 : 0);
+        const bob = Math.sin(elapsed * 1.15 + m.phase) * 0.08;
+        const targetY = m.basePos.y + bob + (isHero ? 0.22 : 0);
         m.group.position.y += (targetY - m.group.position.y) * (1 - Math.exp(-6 * dt));
 
-        const targetRimOpacity = isHero ? 0.96 : 0.42;
+        const targetRimOpacity = isHero ? 0.96 : 0.45;
         m.rimMat.opacity += (targetRimOpacity - m.rimMat.opacity) * (1 - Math.exp(-6 * dt));
 
         const targetYaw = m.baseYaw + (isHero ? Math.sin(elapsed * 1.35) * 0.05 : 0);
@@ -1309,53 +1456,40 @@ export default function CurtainCallModal({
       }
 
       if (curFocused !== null && monoliths[curFocused]) {
+        // Card Hero Close-Up: fly directly in front of the selected card's front normal (100% open air!)
         const hero = monoliths[curFocused];
-        if (isFullCircle) {
-          // Orbit smoothly AROUND the outer perimeter to face the hero slab — never clips through neighbors!
-          const angleDiff = shortestAngleDelta(orbitYaw, hero.ringAngle);
-          targetOrbitYaw = orbitYaw + angleDiff;
-          orbitYaw += angleDiff * camSmooth;
-          orbitPitch += (0.02 - orbitPitch) * camSmooth;
-          const focusDist = ringRadius + 4.35;
-          orbitDist += (focusDist - orbitDist) * camSmooth;
+        tempForward.set(0, 0, 1).applyAxisAngle(yAxis, hero.baseYaw);
+        tempRight.set(1, 0, 0).applyAxisAngle(yAxis, hero.baseYaw);
 
-          tempForward.set(Math.sin(orbitYaw), 0, Math.cos(orbitYaw));
-          tempRight.set(Math.cos(orbitYaw), 0, -Math.sin(orbitYaw));
+        desiredCamPos
+          .copy(hero.group.position)
+          .addScaledVector(tempForward, 4.3)
+          .addScaledVector(tempRight, pointerParallaxX * 0.22);
+        desiredCamPos.y = hero.group.position.y + 0.06 - pointerParallaxY * 0.16;
 
-          desiredCamPos
-            .copy(tempForward)
-            .multiplyScalar(orbitDist)
-            .addScaledVector(tempRight, pointerParallaxX * 0.22);
-          desiredCamPos.y = hero.group.position.y + 0.08 - pointerParallaxY * 0.16;
-
-          desiredLookAt.copy(hero.group.position);
-          desiredLookAt.y -= 0.12;
-          camera.position.lerp(desiredCamPos, Math.min(1, camSmooth * 1.35));
-        } else {
-          // Concave arc mode: fly cleanly in front of the hero slab's inward normal (100% open air)
-          tempForward.set(0, 0, 1).applyAxisAngle(yAxis, hero.baseYaw);
-          tempRight.set(1, 0, 0).applyAxisAngle(yAxis, hero.baseYaw);
-
-          desiredCamPos
-            .copy(hero.group.position)
-            .addScaledVector(tempForward, 4.35)
-            .addScaledVector(tempRight, pointerParallaxX * 0.22);
-          desiredCamPos.y = hero.group.position.y + 0.08 - pointerParallaxY * 0.16;
-
-          desiredLookAt.copy(hero.group.position);
-          desiredLookAt.y -= 0.12;
-          camera.position.lerp(desiredCamPos, camSmooth);
-        }
-      } else {
-        // Overview orbit mode
+        desiredLookAt.copy(hero.group.position);
+        desiredLookAt.y -= 0.12;
+        camera.position.lerp(desiredCamPos, camSmooth);
+      } else if (curTierBand) {
+        // Tier Elevator Mode: glide smoothly to eye-level in front of the chosen tier terrace
         if (!isDraggingOrbit) {
-          if (isFullCircle) {
-            // Smooth gentle 360° panorama rotation around the sanctuary
-            targetOrbitYaw += dt * (autoTourRef.current ? 0.16 : 0.055);
-          } else {
-            // Gentle breathing sway in concave arc mode
-            targetOrbitYaw += Math.sin(elapsed * 0.28) * dt * 0.04;
-          }
+          targetOrbitYaw += Math.sin(elapsed * 0.3) * dt * 0.025;
+        }
+        orbitYaw += (targetOrbitYaw - orbitYaw) * camSmooth;
+        orbitPitch += (targetOrbitPitch - orbitPitch) * camSmooth;
+
+        const d = curTierBand.browseDist;
+        const px = Math.sin(orbitYaw) * Math.cos(orbitPitch) * d + pointerParallaxX * 0.4;
+        const py = curTierBand.centerY + Math.sin(orbitPitch) * d * 0.55 - pointerParallaxY * 0.22;
+        const pz = curTierBand.centerZ + Math.cos(orbitYaw) * Math.cos(orbitPitch) * d;
+
+        desiredCamPos.set(px, Math.max(0.5, py), pz);
+        desiredLookAt.set(0, curTierBand.centerY, curTierBand.centerZ);
+        camera.position.lerp(desiredCamPos, camSmooth);
+      } else {
+        // Grand Amphitheater Panorama: entire collection framed cleanly from the front at once!
+        if (!isDraggingOrbit) {
+          targetOrbitYaw += Math.sin(elapsed * 0.24) * dt * 0.028;
         }
 
         orbitYaw += (targetOrbitYaw - orbitYaw) * camSmooth;
@@ -1363,19 +1497,23 @@ export default function CurtainCallModal({
         orbitDist += (targetOrbitDist - orbitDist) * camSmooth;
 
         const px =
-          Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist + pointerParallaxX * 0.45;
-        const py = 1.65 + Math.sin(orbitPitch) * orbitDist - pointerParallaxY * 0.28;
-        const pz = Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist;
+          Math.sin(orbitYaw) * Math.cos(orbitPitch) * orbitDist + pointerParallaxX * 0.5;
+        const py =
+          midY +
+          (totalRows === 1 ? 0.65 : 0.35) +
+          Math.sin(orbitPitch) * orbitDist -
+          pointerParallaxY * 0.3;
+        const pz = overviewFocusZ + Math.cos(orbitYaw) * Math.cos(orbitPitch) * orbitDist;
 
-        desiredCamPos.set(px, Math.max(0.45, py), pz);
-        desiredLookAt.set(0, 0.75, isFullCircle ? 0 : -2.2);
+        desiredCamPos.set(px, Math.max(0.55, py), pz);
+        desiredLookAt.set(0, midY + (totalRows === 1 ? 0.15 : 0.2), overviewFocusZ);
         camera.position.lerp(desiredCamPos, camSmooth);
       }
 
       lookTarget.lerp(desiredLookAt, camSmooth);
       camera.lookAt(lookTarget);
 
-      // Keep the distant glowing moon facing the camera cleanly from every 360° angle
+      // Keep the distant glowing moon facing the camera cleanly
       moonMesh.lookAt(camera.position);
 
       // Animate 600 3D volumetric particles
@@ -1388,10 +1526,10 @@ export default function CurtainCallModal({
         arr[i3] += Math.sin(elapsed * 0.9 + ph) * 0.28 * dt;
         if (isYato) {
           arr[i3 + 1] += spd * 1.15 * dt;
-          if (arr[i3 + 1] > 16) arr[i3 + 1] = -2;
+          if (arr[i3 + 1] > pMaxY) arr[i3 + 1] = -2;
         } else {
           arr[i3 + 1] -= spd * 0.65 * dt;
-          if (arr[i3 + 1] < -2) arr[i3 + 1] = 16;
+          if (arr[i3 + 1] < -2) arr[i3 + 1] = pMaxY;
         }
       }
       posAttr.needsUpdate = true;
@@ -1416,7 +1554,7 @@ export default function CurtainCallModal({
         container.removeChild(dom);
       }
     };
-  }, [isOpen, entries]);
+  }, [isOpen, entries, amphitheaterLayout]);
 
   const handleCaptureSnapshot = () => {
     const renderer = rendererRef.current;
@@ -1469,31 +1607,78 @@ export default function CurtainCallModal({
           </div>
         </div>
 
-        {/* Center Filter Pills */}
-        <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/15 bg-[#080c15]/85 p-1 backdrop-blur-md">
-          {(
-            [
-              { id: 'top', label: 'S-Tier' },
-              { id: 'top2', label: 'Top 2 Tiers' },
-              { id: 'all', label: 'Grand Pantheon' },
-            ] as { id: GalleryFilter; label: string }[]
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setAutoTour(false);
-                setFilter(tab.id);
-              }}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                filter === tab.id
-                  ? 'accent-tab-active border'
-                  : 'border border-transparent text-slate-400 hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Center Filter Pills + Tier Elevator Jump Pills */}
+        <div className="pointer-events-auto flex flex-col items-center gap-2">
+          <div className="flex items-center gap-1 rounded-xl border border-white/15 bg-[#080c15]/85 p-1 backdrop-blur-md">
+            {(
+              [
+                { id: 'top', label: 'S-Tier' },
+                { id: 'top2', label: 'Top 2 Tiers' },
+                { id: 'all', label: 'Grand Pantheon' },
+              ] as { id: GalleryFilter; label: string }[]
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setAutoTour(false);
+                  setFilter(tab.id);
+                }}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                  filter === tab.id
+                    ? 'accent-tab-active border'
+                    : 'border border-transparent text-slate-400 hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {amphitheaterLayout.tierBands.length > 1 && (
+            <div className="flex flex-wrap items-center justify-center gap-1 rounded-full border border-white/12 bg-[#080c15]/80 px-2 py-1 backdrop-blur-md">
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoTour(false);
+                  setFocusedIndex(null);
+                  setActiveTierKey(null);
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold transition ${
+                  activeTierKey === null && focusedIndex === null
+                    ? 'bg-white/15 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                All
+              </button>
+              {amphitheaterLayout.tierBands.map((band) => {
+                const isActive = activeTierKey === band.tierKey && focusedIndex === null;
+                return (
+                  <button
+                    key={band.tierKey}
+                    type="button"
+                    onClick={() => {
+                      setAutoTour(false);
+                      setFocusedIndex(null);
+                      setActiveTierKey((cur) => (cur === band.tierKey ? null : band.tierKey));
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold transition ${
+                      isActive ? 'text-zinc-950 shadow-sm' : 'text-slate-300 hover:bg-white/10 hover:text-white'
+                    }`}
+                    style={isActive ? { backgroundColor: band.color } : undefined}
+                    title={`Jump to Tier ${band.label} (${band.count})`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: isActive ? '#090b10' : band.color }}
+                    />
+                    {band.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Right Cinema Controls */}
@@ -1698,13 +1883,13 @@ export default function CurtainCallModal({
               exit={{ opacity: 0 }}
               className="pointer-events-auto flex flex-wrap items-center justify-center gap-3 rounded-full border border-white/12 bg-[#080c15]/80 px-5 py-2 font-mono text-[11px] text-slate-300 backdrop-blur-md"
             >
-              <span>Drag to orbit 360°</span>
+              <span>Drag to tilt</span>
               <span className="text-slate-600">•</span>
               <span>Scroll to zoom</span>
               <span className="text-slate-600">•</span>
-              <span>Click any slab to fly in</span>
+              <span>Click any slab to inspect</span>
               <span className="text-slate-600">•</span>
-              <span>← / → navigate</span>
+              <span>Space resets view</span>
             </motion.div>
           )}
         </AnimatePresence>
