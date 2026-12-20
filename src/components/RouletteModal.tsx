@@ -4,6 +4,11 @@ import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { HoloCard } from './HoloCard';
 import { emitCanvasBurst } from '../lib/canvasFx';
+import {
+  getSelectedWheelSoundStyle,
+  playWheelTick,
+  playWinnerChime,
+} from '../lib/wheelSound';
 
 interface RouletteModalProps {
   isOpen: boolean;
@@ -44,10 +49,12 @@ export function RouletteModal({
       setCurrent(unrankedItems[0]);
       setSpinning(false);
       setRevealed(true);
+      playWinnerChime();
       return;
     }
 
     const totalSteps = 16;
+    const soundStyle = getSelectedWheelSoundStyle();
     let step = 0;
     let lastIdx = -1;
 
@@ -62,11 +69,13 @@ export function RouletteModal({
 
       if (step < totalSteps) {
         const progress = step / totalSteps;
+        playWheelTick(soundStyle, 1 - progress);
         const delay = Math.round(45 + progress * progress * 190);
         timerRef.current = window.setTimeout(tick, delay);
       } else {
         setSpinning(false);
         setRevealed(true);
+        playWinnerChime();
         emitCanvasBurst({
           x: window.innerWidth / 2,
           y: window.innerHeight / 2,

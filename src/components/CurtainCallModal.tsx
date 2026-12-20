@@ -20,6 +20,7 @@ import {
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { CurtainAmbientScore, playKabukiCurtainClack } from '../lib/curtainAudio';
+import { isSoundMuted } from '../lib/wheelSound';
 
 export interface CurtainCallModalProps {
   isOpen: boolean;
@@ -343,7 +344,7 @@ export default function CurtainCallModal({
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const [activeTierKey, setActiveTierKey] = useState<string | null>(null);
   const [autoTour, setAutoTour] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
   const [liveDetails, setLiveDetails] = useState<AniListMediaDetails | null>(null);
 
   // Refs synced into the Three.js rAF loop so the WebGL scene never restarts on UI changes

@@ -44,6 +44,7 @@ import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
 import { emitCanvasBurst } from '../lib/canvasFx';
+import { playTierDrop } from '../lib/wheelSound';
 
 const UNRANKED_ID = '__unranked__';
 
@@ -410,7 +411,10 @@ export function TierBoard({
   }, []);
 
   const triggerDropFx = (itemId: string, targetTierId: string | null) => {
-    if (!targetTierId) return;
+    if (!targetTierId) {
+      playTierDrop('unrank');
+      return;
+    }
     const tierIndex = tiers.findIndex((t) => t.id === targetTierId);
     if (tierIndex === -1) return;
     const tier = tiers[tierIndex];
@@ -420,6 +424,8 @@ export function TierBoard({
         : tierIndex === tiers.length - 1 && tiers.length > 2
           ? 'bottom'
           : 'normal';
+
+    playTierDrop(kind);
 
     if (dropFxTimerRef.current !== null) {
       window.clearTimeout(dropFxTimerRef.current);

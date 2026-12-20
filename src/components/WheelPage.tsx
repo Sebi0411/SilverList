@@ -27,9 +27,17 @@ import { fetchAniListAnimeList } from '../lib/storage';
 import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
+  getSelectedWheelSoundStyle,
+  isSoundMuted,
   playEliminateSound,
+  playImportSuccess,
+  playShuffleRiff,
+  playWheelEntryToggle,
   playWheelTick,
   playWinnerChime,
+  setSelectedWheelSoundStyle,
+  setSoundMuted,
+  subscribeSoundMuted,
   WHEEL_SOUND_OPTIONS,
   type WheelSoundStyle,
 } from '../lib/wheelSound';
@@ -39,7 +47,6 @@ import { emitCanvasBurst } from '../lib/canvasFx';
 
 const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
 const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
-const WHEEL_SOUND_KEY = 'silverlist_wheel_sound_v1';
 const PTW_POOL_KEY = 'silverlist_ptw_pool_v1';
 const PTW_USER_KEY = 'silverlist_ptw_user_v1';
 
@@ -174,16 +181,12 @@ export function WheelPage({
   const [bulkText, setBulkText] = useState('');
 
   const [spinMode, setSpinMode] = useState<SpinMode>('classic');
-  const [muted, setMuted] = useState(false);
-  const [soundStyle, setSoundStyle] = useState<WheelSoundStyle>(() => {
-    try {
-      const saved = localStorage.getItem(WHEEL_SOUND_KEY) as WheelSoundStyle | null;
-      if (saved && WHEEL_SOUND_OPTIONS.some((o) => o.id === saved)) return saved;
-    } catch {
-      // ignore
-    }
-    return 'kalimba';
-  });
+  const [muted, setMuted] = useState<boolean>(() => isSoundMuted());
+  const [soundStyle, setSoundStyle] = useState<WheelSoundStyle>(() =>
+    getSelectedWheelSoundStyle(),
+  );
+
+  useEffect(() => subscribeSoundMuted(setMuted), []);
   const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [spinTension, setSpinTension] = useState(false);
@@ -439,6 +442,7 @@ export function WheelPage({
         weight: 1,
       })),
     ]);
+    playWheelEntryToggle(true);
     setNewEntryText('');
   };
 
@@ -462,6 +466,7 @@ export function WheelPage({
     ]);
     setBulkText('');
     setBulkMode(false);
+    playWheelEntryToggle(true);
     onShowToast(`Added ${lines.length} ${lines.length === 1 ? 'entry' : 'entries'} to The Wheel`);
   };
 
@@ -490,6 +495,7 @@ export function WheelPage({
 
   const handleShuffle = () => {
     if (isSpinning || entries.length < 2) return;
+    playShuffleRiff();
     setEntries((prev) => {
       const next = [...prev];
       for (let i = next.length - 1; i > 0; i--) {
@@ -562,6 +568,7 @@ export function WheelPage({
   const handleToggleAnimeOnWheel = (anime: AniListAnimeEntry) => {
     if (isSpinning) return;
     if (isAnimeOnWheel(anime)) {
+      playWheelEntryToggle(false);
       setEntries((prev) =>
         prev.filter(
           (e) =>
@@ -572,6 +579,7 @@ export function WheelPage({
         ),
       );
     } else {
+      playWheelEntryToggle(true);
       setEntries((prev) => [
         ...prev,
         {
@@ -606,6 +614,7 @@ export function WheelPage({
         cover_url: anime.cover_url,
       })),
     ]);
+    playShuffleRiff();
     onShowToast(`Tossed ${picked.length} random Plan to Watch shows onto The Wheel!`);
   };
 
@@ -638,6 +647,7 @@ export function WheelPage({
 
       setPtwPool(fetched);
       setImportOpen(false);
+      playImportSuccess();
       onShowToast(`Imported ${fetched.length} Plan to Watch shows!`);
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Failed to import from AniList.');
@@ -711,9 +721,9 @@ export function WheelPage({
           <div className="flex items-center rounded-xl border border-white/[0.1] bg-[#0c1018]/90 p-0.5">
             <button
               type="button"
-              onClick={() => setMuted((m) => !m)}
+              onClick={() => setSoundMuted(!muted)}
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-white/[0.08]"
-              title={muted ? 'Unmute wheel sounds' : 'Mute wheel sounds'}
+              title={muted ? 'Unmute sounds' : 'Mute sounds'}
             >
               {muted ? (
                 <VolumeX className="h-4 w-4 text-slate-400" />
@@ -729,11 +739,7 @@ export function WheelPage({
                 onChange={(e) => {
                   const next = e.target.value as WheelSoundStyle;
                   setSoundStyle(next);
-                  try {
-                    localStorage.setItem(WHEEL_SOUND_KEY, next);
-                  } catch {
-                    // ignore
-                  }
+                  setSelectedWheelSoundStyle(next);
                   playWheelTick(next, 0.55);
                 }}
                 className="cursor-pointer rounded-lg border-l border-white/[0.08] bg-transparent py-1.5 pr-2 pl-2 text-xs font-medium text-slate-300 outline-none hover:text-white"

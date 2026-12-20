@@ -11,6 +11,8 @@ import {
   Cloud,
   HardDrive,
   Disc3,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AppTab, ListMode, PresenceMember, TierList, UserProfile } from '../types';
 
@@ -27,6 +29,8 @@ interface HeaderProps {
   presenceMembers: PresenceMember[];
   yatoMode: boolean;
   onToggleYatoMode: (origin?: { x: number; y: number }) => void;
+  soundMuted: boolean;
+  onToggleSoundMuted: () => void;
   canOpenCurtainCall?: boolean;
   onOpenCurtainCall?: () => void;
   onOpenShare: () => void;
@@ -54,6 +58,8 @@ export function Header({
   presenceMembers,
   yatoMode,
   onToggleYatoMode,
+  soundMuted,
+  onToggleSoundMuted,
   canOpenCurtainCall = false,
   onOpenCurtainCall,
   onOpenShare,
@@ -266,6 +272,27 @@ export function Header({
               </span>
             </motion.button>
           )}
+
+          <motion.button
+            type="button"
+            whileHover={{ y: -1 }}
+            whileTap={{ scale: 0.94 }}
+            onClick={onToggleSoundMuted}
+            aria-pressed={soundMuted}
+            aria-label={soundMuted ? 'Unmute site sounds' : 'Mute site sounds'}
+            title={soundMuted ? 'Sounds muted — click to unmute' : 'Site sounds on — click to mute'}
+            className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border-2 transition ${
+              soundMuted
+                ? 'border-white/[0.1] bg-white/[0.03] text-slate-500 hover:border-white/25 hover:text-slate-200'
+                : 'border-white/[0.14] bg-white/[0.05] text-slate-200 hover:border-white/30 hover:bg-white/[0.1]'
+            }`}
+          >
+            {soundMuted ? (
+              <VolumeX className="h-4 w-4" />
+            ) : (
+              <Volume2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
+            )}
+          </motion.button>
 
           {profile ? (
             <div className="relative" ref={menuRef}>

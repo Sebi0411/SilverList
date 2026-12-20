@@ -20,6 +20,14 @@ import { ImportModal } from './components/ImportModal';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { EdoCanvas } from './components/EdoCanvas';
 import { emitCanvasBurst } from './lib/canvasFx';
+import {
+  isSoundMuted,
+  playCascadeArrange,
+  playImportSuccess,
+  playTabSwitch,
+  setSoundMuted,
+  subscribeSoundMuted,
+} from './lib/wheelSound';
 
 const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
@@ -106,6 +114,9 @@ export function App() {
       return false;
     }
   });
+  const [soundMuted, setSoundMutedState] = useState<boolean>(() => isSoundMuted());
+
+  useEffect(() => subscribeSoundMuted(setSoundMutedState), []);
   const [thermalPulse, setThermalPulse] = useState<{ key: number; kind: 'heat' | 'cool' } | null>(
     null,
   );
@@ -385,6 +396,9 @@ export function App() {
   }, [isCloud, activeList?.id, profile]);
 
   const handleTabChange = async (tab: AppTab) => {
+    if (tab !== activeTab) {
+      playTabSwitch();
+    }
     setActiveTab(tab);
     if (tab === 'wheel') {
       if (!window.location.hash.startsWith('#/wheel')) {
@@ -554,6 +568,7 @@ export function App() {
     }));
     setItems(rearranged);
     saveItemsOrder(rearranged, isCloud);
+    playCascadeArrange();
     showToast('Re-arranged anime by AniList profile scores!');
   };
 
@@ -571,6 +586,7 @@ export function App() {
       await updateListMeta(activeList.id, { anilist_username: sourceUsername }, isCloud);
       setActiveList((prev) => (prev ? { ...prev, anilist_username: sourceUsername } : prev));
     }
+    playImportSuccess();
     showToast(`Imported ${entries.length} anime from ${sourceUsername ?? 'AniList'}!`);
   };
 
@@ -613,6 +629,14 @@ export function App() {
       });
       return next;
     });
+  };
+
+  const handleToggleSoundMuted = () => {
+    const nextMuted = !soundMuted;
+    setSoundMuted(nextMuted);
+    if (!nextMuted) {
+      playTabSwitch();
+    }
   };
 
   const handleSignOut = async () => {
@@ -671,6 +695,8 @@ export function App() {
         presenceMembers={presenceMembers}
         yatoMode={yatoMode}
         onToggleYatoMode={handleToggleYatoMode}
+        soundMuted={soundMuted}
+        onToggleSoundMuted={handleToggleSoundMuted}
         canOpenCurtainCall={Boolean(activeTab !== 'wheel' && activeList && items.length > 0)}
         onOpenCurtainCall={() => setCurtainCallOpen(true)}
         onOpenShare={() => setShareModalOpen(true)}
