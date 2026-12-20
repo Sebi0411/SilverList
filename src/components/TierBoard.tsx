@@ -358,6 +358,7 @@ export function TierBoard({
   const [hoveredContainer, setHoveredContainer] = useState<string | null>(null);
   const [, setCollisionTick] = useState(0);
   const [search, setSearch] = useState('');
+  const [unrankedSearch, setUnrankedSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [colorMenuTierId, setColorMenuTierId] = useState<string | null>(null);
   const [rouletteOpen, setRouletteOpen] = useState(false);
@@ -797,7 +798,17 @@ export function TierBoard({
     triggerDropFx(itemId, targetTierId);
   };
 
-  const unrankedItems = itemsByContainer.get(UNRANKED_ID) ?? [];
+  const unrankedItems = useMemo(
+    () => itemsByContainer.get(UNRANKED_ID) ?? [],
+    [itemsByContainer],
+  );
+
+  const unrankedQuery = unrankedSearch.trim();
+  const visibleUnrankedItems = useMemo(() => {
+    const q = unrankedQuery.toLowerCase();
+    if (!q) return unrankedItems;
+    return unrankedItems.filter((item) => item.title.toLowerCase().includes(q));
+  }, [unrankedItems, unrankedQuery]);
 
   return (
     <div className="space-y-4">
@@ -1066,7 +1077,9 @@ export function TierBoard({
                     color: 'var(--sl-accent-soft)',
                   }}
                 >
-                  {unrankedItems.length}
+                  {unrankedQuery
+                    ? `${visibleUnrankedItems.length} / ${unrankedItems.length}`
+                    : unrankedItems.length}
                 </span>
               </div>
               {items.length === 0 && !readOnly && (
@@ -1079,9 +1092,42 @@ export function TierBoard({
                 </button>
               )}
             </div>
+            <div className="mb-2 shrink-0 px-1">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={unrankedSearch}
+                  onChange={(e) => setUnrankedSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && unrankedSearch) {
+                      setUnrankedSearch('');
+                    }
+                  }}
+                  placeholder={
+                    mode === 'anilist_score' ? 'Search unrated anime...' : 'Search unranked anime...'
+                  }
+                  aria-label={
+                    mode === 'anilist_score' ? 'Search unrated anime' : 'Search unranked anime'
+                  }
+                  className="w-full rounded-lg border-2 border-white/[0.1] bg-[#05070c] py-1.5 pr-8 pl-8 text-xs text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"
+                />
+                {unrankedSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setUnrankedSearch('')}
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 transition hover:bg-white/10 hover:text-slate-100"
+                    title="Clear search"
+                    aria-label="Clear unranked search"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex-1 overflow-y-auto overscroll-y-contain">
               <SortableContext
-                items={unrankedItems.map((i) => i.id)}
+                items={visibleUnrankedItems.map((i) => i.id)}
                 strategy={rectSortingStrategy}
               >
                 <DroppableRowContainer
@@ -1091,9 +1137,13 @@ export function TierBoard({
                       hoveredContainer === UNRANKED_ID &&
                       dragOriginContainerRef.current !== UNRANKED_ID,
                   )}
-                  emptyLabel="No unranked anime here. Drag items back to unrank them or import an AniList list."
+                  emptyLabel={
+                    unrankedQuery
+                      ? `No ${mode === 'anilist_score' ? 'unrated' : 'unranked'} anime match "${unrankedQuery}".`
+                      : 'No unranked anime here. Drag items back to unrank them or import an AniList list.'
+                  }
                 >
-                  {unrankedItems.map((item) => (
+                  {visibleUnrankedItems.map((item) => (
                     <SortableAnimeCard
                       key={item.id}
                       item={item}
