@@ -123,9 +123,7 @@
 
   /* Framed anime card — clean lift + full 4-side tier-colored border halo with smooth linger/fade */
   .anime-card-frame {
-    box-shadow:
-      0 6px 14px -6px rgba(0, 0, 0, 0.85),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.85);
     transition:
       transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
       border-color 0.34s ease,
@@ -272,9 +270,7 @@
   }
   100% {
     transform: scale(1);
-    box-shadow:
-      0 6px 14px -6px rgba(0, 0, 0, 0.85),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.85);
   }
 }
 
@@ -309,9 +305,7 @@
   }
   100% {
     transform: scale(1) translateY(0px);
-    box-shadow:
-      0 6px 14px -6px rgba(0, 0, 0, 0.85),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.85);
     filter: brightness(1);
   }
 }

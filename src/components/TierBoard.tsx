@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -9,8 +9,11 @@ import {
   useSensor,
   useSensors,
   useDroppable,
+  type Collision,
   type CollisionDetection,
+  type DragCancelEvent,
   type DragEndEvent,
+  type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core';
 import {
@@ -214,7 +217,7 @@ function SortableAnimeCard({
   const style = {
     transform: CSS.Transform.toString(transform),
     transition,
-    opacity: isDragging ? 0.3 : 1,
+    opacity: isDragging ? 0.28 : 1,
   };
 
   const isTopDrop = dropFx?.id === item.id && dropFx.kind === 'top';
@@ -225,7 +228,9 @@ function SortableAnimeCard({
       style={style}
       {...attributes}
       {...listeners}
-      className={`relative ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
+      className={`relative focus:outline-none ${
+        isDragging ? 'rounded-xl outline-2 outline-dashed outline-white/25 -outline-offset-2' : ''
+      } ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
     >
       {isTopDrop && (
         <>
@@ -268,33 +273,30 @@ function DroppableRowContainer({
   children,
   emptyLabel,
   accentColor,
+  isDropTarget = false,
 }: {
   id: string;
   children: React.ReactNode;
   emptyLabel: string;
   accentColor?: string;
+  isDropTarget?: boolean;
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id });
+  const { setNodeRef } = useDroppable({ id });
   const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
+
+  const baseGradient = accentColor
+    ? `linear-gradient(90deg, color-mix(in srgb, ${accentColor} 16%, transparent) 0%, color-mix(in srgb, ${accentColor} 6.5%, transparent) 42%, color-mix(in srgb, ${accentColor} 1.5%, transparent) 75%, transparent 96%)`
+    : undefined;
 
   return (
     <div
       ref={setNodeRef}
-      className={`flex min-h-[144px] flex-1 flex-wrap items-center gap-2.5 p-2.5 transition-colors duration-200 sm:min-h-[174px] ${
-        isOver ? 'ring-1 ring-inset' : 'bg-transparent'
-      }`}
-      style={
-        isOver
-          ? {
-              backgroundColor: 'var(--sl-accent-bg)',
-              boxShadow: 'inset 0 0 0 1px var(--sl-accent-border)',
-            }
-          : accentColor
-            ? {
-                backgroundImage: `linear-gradient(90deg, color-mix(in srgb, ${accentColor} 16%, transparent) 0%, color-mix(in srgb, ${accentColor} 6.5%, transparent) 42%, color-mix(in srgb, ${accentColor} 1.5%, transparent) 75%, transparent 96%)`,
-              }
-            : undefined
-      }
+      className="flex min-h-[144px] flex-1 flex-wrap items-center gap-2.5 p-2.5 transition-[background-color,box-shadow] duration-200 sm:min-h-[174px]"
+      style={{
+        backgroundColor: isDropTarget ? 'var(--sl-accent-bg)' : 'transparent',
+        backgroundImage: baseGradient,
+        boxShadow: isDropTarget ? 'inset 0 0 0 1px var(--sl-accent-border)' : 'none',
+      }}
     >
       {children}
       {!hasChildren && (
@@ -358,21 +360,45 @@ export function TierBoard({
   readOnly = false,
 }: TierBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [dragItems, setDragItems] = useState<TierItem[] | null>(null);
+  const [hoveredContainer, setHoveredContainer] = useState<string | null>(null);
+  const [, setCollisionTick] = useState(0);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [colorMenuTierId, setColorMenuTierId] = useState<string | null>(null);
   const [rouletteOpen, setRouletteOpen] = useState(false);
   const [inspectedItem, setInspectedItem] = useState<TierItem | null>(null);
   const [dropFx, setDropFx] = useState<DropFxState | null>(null);
+
   const dropFxTimerRef = useRef<number | null>(null);
+  const dragOriginContainerRef = useRef<string | null>(null);
+  const stableCollisionRef = useRef<Collision[] | null>(null);
+  const pendingCollisionRef = useRef<{ id: string; collisions: Collision[] } | null>(null);
+  const collisionTimerRef = useRef<number | null>(null);
+  const latestRawOverIdRef = useRef<string | null>(null);
+  const latestRawContainerRef = useRef<string | null>(null);
+
+  const PREVIEW_DEBOUNCE_MS = 85;
+
+  const clearDragTimers = useCallback(() => {
+    if (collisionTimerRef.current !== null) {
+      window.clearTimeout(collisionTimerRef.current);
+      collisionTimerRef.current = null;
+    }
+    pendingCollisionRef.current = null;
+  }, []);
 
   useEffect(() => {
     return () => {
       if (dropFxTimerRef.current !== null) {
         window.clearTimeout(dropFxTimerRef.current);
       }
+      clearDragTimers();
     };
-  }, []);
+  }, [clearDragTimers]);
+
+  const effectiveItems = dragItems ?? items;
+  const tierIdSet = useMemo(() => new Set(tiers.map((t) => t.id)), [tiers]);
 
   const triggerDropFx = (itemId: string, targetTierId: string | null) => {
     if (!targetTierId) return;
@@ -401,28 +427,188 @@ export function TierBoard({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
-  // Prefer the exact container/card under the pointer so empty wide tier rows
-  // never snap to S tier or Unranked (a common issue with closestCorners).
-  const collisionDetection: CollisionDetection = (args) => {
-    const pointerCollisions = pointerWithin(args);
-    if (pointerCollisions.length > 0) {
-      const cardHit = pointerCollisions.find(
-        (c) => c.id !== UNRANKED_ID && !tiers.some((t) => t.id === String(c.id)),
-      );
-      if (cardHit) return [cardHit];
-      return pointerCollisions;
-    }
-    return rectIntersection(args);
-  };
+  const findContainerIn = useCallback(
+    (id: string, sourceItems: TierItem[]): string | null => {
+      if (id === UNRANKED_ID || tierIdSet.has(id)) {
+        return id;
+      }
+      const item = sourceItems.find((i) => i.id === id);
+      if (!item) return null;
+      return item.tier_id && tierIdSet.has(item.tier_id) ? item.tier_id : UNRANKED_ID;
+    },
+    [tierIdSet],
+  );
+
+  // Move an item inside a flat item array to match a target (container or card) without mutating props
+  const computeReorderedItems = useCallback(
+    (sourceItems: TierItem[], draggedId: string, overId: string): TierItem[] | null => {
+      const sourceContainer = findContainerIn(draggedId, sourceItems);
+      const targetContainer = findContainerIn(overId, sourceItems);
+      if (!sourceContainer || !targetContainer) return null;
+
+      const targetTierId = targetContainer === UNRANKED_ID ? null : targetContainer;
+
+      const grouped = new Map<string, TierItem[]>();
+      for (const tier of tiers) grouped.set(tier.id, []);
+      grouped.set(UNRANKED_ID, []);
+
+      for (const item of [...sourceItems].sort((a, b) => a.position - b.position)) {
+        const key = item.tier_id && grouped.has(item.tier_id) ? item.tier_id : UNRANKED_ID;
+        grouped.get(key)!.push({ ...item });
+      }
+
+      if (sourceContainer === targetContainer) {
+        const list = grouped.get(sourceContainer)!;
+        const oldIndex = list.findIndex((i) => i.id === draggedId);
+        if (oldIndex === -1) return null;
+        const newIndex =
+          overId === targetContainer ? list.length - 1 : list.findIndex((i) => i.id === overId);
+        if (newIndex === -1 || oldIndex === newIndex) return null;
+        grouped.set(sourceContainer, arrayMove(list, oldIndex, newIndex));
+      } else {
+        const sourceList = grouped.get(sourceContainer)!;
+        const targetList = grouped.get(targetContainer)!;
+        const movingIdx = sourceList.findIndex((i) => i.id === draggedId);
+        if (movingIdx === -1) return null;
+        const [movingItem] = sourceList.splice(movingIdx, 1);
+        movingItem.tier_id = targetTierId;
+
+        const overIdx = targetList.findIndex((i) => i.id === overId);
+        if (overIdx === -1) {
+          targetList.push(movingItem);
+        } else {
+          targetList.splice(overIdx, 0, movingItem);
+        }
+      }
+
+      const updated: TierItem[] = [];
+      for (const [, list] of grouped.entries()) {
+        list.forEach((item, idx) => {
+          updated.push({ ...item, position: idx });
+        });
+      }
+      return updated;
+    },
+    [tiers, findContainerIn],
+  );
+
+  // Smart gap-aware + debounced collision detection:
+  // 1. Bridges the 10px gap between sibling cards so hovering between cards never bounces
+  //    to the container ID (which caused both card jitter and false tier-highlight flashes).
+  // 2. Debounces visual preview target switches (~85ms) so rapid sweeps don't jitter rows,
+  //    while recording the immediate raw target in `latestRawOverIdRef` for instant fast drops.
+  const collisionDetection: CollisionDetection = useCallback(
+    (args) => {
+      const pointerCollisions = pointerWithin(args);
+      let rawCollisions: Collision[];
+
+      if (pointerCollisions.length > 0) {
+        const cardHit = pointerCollisions.find(
+          (c) => c.id !== UNRANKED_ID && !tierIdSet.has(String(c.id)),
+        );
+        if (cardHit) {
+          rawCollisions = [cardHit];
+        } else {
+          // Pointer is inside a container (e.g. in the 10px gap between cards or open row space).
+          // If it's right between two cards (within 24px of a card rect), snap to that card
+          // so moving horizontally across a row never drops back to the container ID.
+          const containerHit = pointerCollisions[0];
+          const containerId = String(containerHit.id);
+          const pointer = args.pointerCoordinates;
+          let nearestCard: Collision | null = null;
+          let nearestDistSq = 26 * 26;
+
+          if (pointer) {
+            for (const container of args.droppableContainers) {
+              const cid = String(container.id);
+              if (cid === UNRANKED_ID || tierIdSet.has(cid)) continue;
+              if (findContainerIn(cid, effectiveItems) !== containerId) continue;
+              const rect = args.droppableRects.get(container.id);
+              if (!rect) continue;
+              const dx =
+                pointer.x < rect.left
+                  ? rect.left - pointer.x
+                  : pointer.x > rect.right
+                    ? pointer.x - rect.right
+                    : 0;
+              const dy =
+                pointer.y < rect.top
+                  ? rect.top - pointer.y
+                  : pointer.y > rect.bottom
+                    ? pointer.y - rect.bottom
+                    : 0;
+              const distSq = dx * dx + dy * dy;
+              if (distSq <= nearestDistSq) {
+                nearestDistSq = distSq;
+                nearestCard = { id: container.id, data: { droppableContainer: container, value: distSq } };
+              }
+            }
+          }
+
+          rawCollisions = nearestCard ? [nearestCard] : [containerHit];
+        }
+      } else {
+        rawCollisions = rectIntersection(args);
+      }
+
+      const rawTopId = rawCollisions[0] ? String(rawCollisions[0].id) : null;
+      latestRawOverIdRef.current = rawTopId;
+      latestRawContainerRef.current = rawTopId ? findContainerIn(rawTopId, effectiveItems) : null;
+
+      if (!rawTopId) {
+        if (collisionTimerRef.current !== null) {
+          window.clearTimeout(collisionTimerRef.current);
+          collisionTimerRef.current = null;
+        }
+        pendingCollisionRef.current = null;
+        stableCollisionRef.current = [];
+        return [];
+      }
+
+      const currentStableId = stableCollisionRef.current?.[0]
+        ? String(stableCollisionRef.current[0].id)
+        : null;
+
+      // First collision of a drag or unchanged target — return immediately
+      if (!currentStableId || currentStableId === rawTopId) {
+        if (collisionTimerRef.current !== null) {
+          window.clearTimeout(collisionTimerRef.current);
+          collisionTimerRef.current = null;
+        }
+        pendingCollisionRef.current = null;
+        stableCollisionRef.current = rawCollisions;
+        return rawCollisions;
+      }
+
+      // Debounce target changes so sweeping fast across cards/tiers never jitters the board
+      if (pendingCollisionRef.current?.id !== rawTopId) {
+        pendingCollisionRef.current = { id: rawTopId, collisions: rawCollisions };
+        if (collisionTimerRef.current !== null) {
+          window.clearTimeout(collisionTimerRef.current);
+        }
+        collisionTimerRef.current = window.setTimeout(() => {
+          if (pendingCollisionRef.current?.id === rawTopId) {
+            stableCollisionRef.current = pendingCollisionRef.current.collisions;
+            pendingCollisionRef.current = null;
+            setCollisionTick((t) => t + 1);
+          }
+          collisionTimerRef.current = null;
+        }, PREVIEW_DEBOUNCE_MS);
+      }
+
+      return stableCollisionRef.current ?? rawCollisions;
+    },
+    [tierIdSet, effectiveItems, findContainerIn],
+  );
 
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return items.filter((item) => {
+    return effectiveItems.filter((item) => {
       const matchesQuery = !q || item.title.toLowerCase().includes(q);
       const matchesStatus = statusFilter === 'all' || item.watch_status === statusFilter;
       return matchesQuery && matchesStatus;
     });
-  }, [items, search, statusFilter]);
+  }, [effectiveItems, search, statusFilter]);
 
   const itemsByContainer = useMemo(() => {
     const map = new Map<string, TierItem[]>();
@@ -439,75 +625,96 @@ export function TierBoard({
     return map;
   }, [tiers, filteredItems]);
 
-  const activeItem = activeId ? items.find((i) => i.id === activeId) ?? null : null;
-
-  const findContainer = (id: string): string | null => {
-    if (id === UNRANKED_ID || tiers.some((t) => t.id === id)) {
-      return id;
-    }
-    const item = items.find((i) => i.id === id);
-    if (!item) return null;
-    return item.tier_id && tiers.some((t) => t.id === item.tier_id) ? item.tier_id : UNRANKED_ID;
-  };
+  const activeItem = activeId ? effectiveItems.find((i) => i.id === activeId) ?? null : null;
 
   const handleDragStart = (event: DragStartEvent) => {
-    setActiveId(String(event.active.id));
+    const id = String(event.active.id);
+    clearDragTimers();
+    const originContainer = findContainerIn(id, items);
+    dragOriginContainerRef.current = originContainer;
+    stableCollisionRef.current = null;
+    latestRawOverIdRef.current = id;
+    latestRawContainerRef.current = originContainer;
+    setHoveredContainer(originContainer);
+    setDragItems(items);
+    setActiveId(id);
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleDragMove = () => {
+    const next = latestRawContainerRef.current;
+    setHoveredContainer((prev) => (prev === next ? prev : next));
+  };
+
+  // Live cross-tier (and end-of-row) drop-position preview after debounce settles
+  const handleDragOver = (event: DragOverEvent) => {
     const { active, over } = event;
-    setActiveId(null);
     if (!over) return;
 
     const draggedId = String(active.id);
     const overId = String(over.id);
 
-    const sourceContainer = findContainer(draggedId);
-    const targetContainer = findContainer(overId);
-    if (!sourceContainer || !targetContainer) return;
-
-    const targetTierId = targetContainer === UNRANKED_ID ? null : targetContainer;
-
-    const grouped = new Map<string, TierItem[]>();
-    for (const tier of tiers) grouped.set(tier.id, []);
-    grouped.set(UNRANKED_ID, []);
-
-    for (const item of [...items].sort((a, b) => a.position - b.position)) {
-      const key = item.tier_id && grouped.has(item.tier_id) ? item.tier_id : UNRANKED_ID;
-      grouped.get(key)!.push(item);
-    }
-
-    if (sourceContainer === targetContainer) {
-      const list = grouped.get(sourceContainer)!;
-      const oldIndex = list.findIndex((i) => i.id === draggedId);
-      const newIndex = list.findIndex((i) => i.id === overId);
-      if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return;
-      grouped.set(sourceContainer, arrayMove(list, oldIndex, newIndex));
-    } else {
-      const sourceList = grouped.get(sourceContainer)!;
-      const targetList = grouped.get(targetContainer)!;
-      const movingIdx = sourceList.findIndex((i) => i.id === draggedId);
-      if (movingIdx === -1) return;
-      const [movingItem] = sourceList.splice(movingIdx, 1);
-      movingItem.tier_id = targetTierId;
-
-      const overIdx = targetList.findIndex((i) => i.id === overId);
-      if (overIdx === -1) {
-        targetList.push(movingItem);
-      } else {
-        targetList.splice(overIdx, 0, movingItem);
+    setDragItems((prev) => {
+      const current = prev ?? items;
+      const sourceContainer = findContainerIn(draggedId, current);
+      const targetContainer = findContainerIn(overId, current);
+      if (!sourceContainer || !targetContainer) return prev;
+      if (sourceContainer === targetContainer && overId !== targetContainer) {
+        return prev;
       }
+      return computeReorderedItems(current, draggedId, overId) ?? prev;
+    });
+  };
+
+  const handleDragCancel = (_event: DragCancelEvent) => {
+    clearDragTimers();
+    dragOriginContainerRef.current = null;
+    stableCollisionRef.current = null;
+    latestRawOverIdRef.current = null;
+    latestRawContainerRef.current = null;
+    setHoveredContainer(null);
+    setDragItems(null);
+    setActiveId(null);
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    const originContainer = dragOriginContainerRef.current;
+    const rawOverId = latestRawOverIdRef.current ?? (over ? String(over.id) : null);
+    const currentSnapshot = dragItems ?? items;
+
+    clearDragTimers();
+    dragOriginContainerRef.current = null;
+    stableCollisionRef.current = null;
+    latestRawOverIdRef.current = null;
+    latestRawContainerRef.current = null;
+    setHoveredContainer(null);
+    setDragItems(null);
+    setActiveId(null);
+
+    const draggedId = String(active.id);
+    if (!rawOverId) {
+      // Dropped outside — if dragItems already moved it during preview, do not commit
+      return;
     }
 
-    const updated: TierItem[] = [];
-    for (const [, list] of grouped.entries()) {
-      list.forEach((item, idx) => {
-        updated.push({ ...item, position: idx });
-      });
-    }
-    onItemsChange(updated);
-    if (sourceContainer !== targetContainer) {
-      triggerDropFx(draggedId, targetTierId);
+    // Apply any final fast-flick target (in case user released before the 85ms debounce settled)
+    const finalItems =
+      computeReorderedItems(currentSnapshot, draggedId, rawOverId) ?? currentSnapshot;
+
+    const finalContainer = findContainerIn(draggedId, finalItems);
+    const finalTierId = finalContainer && finalContainer !== UNRANKED_ID ? finalContainer : null;
+
+    // Check if anything actually changed compared to pre-drag `items`
+    const changed = finalItems.some((next) => {
+      const prev = items.find((p) => p.id === next.id);
+      return !prev || prev.tier_id !== next.tier_id || prev.position !== next.position;
+    });
+
+    if (!changed) return;
+
+    onItemsChange(finalItems);
+    if (originContainer && finalContainer && originContainer !== finalContainer) {
+      triggerDropFx(draggedId, finalTierId);
     }
   };
 
@@ -622,6 +829,9 @@ export function TierBoard({
         sensors={sensors}
         collisionDetection={collisionDetection}
         onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
+        onDragOver={handleDragOver}
+        onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
@@ -683,6 +893,11 @@ export function TierBoard({
                     <DroppableRowContainer
                       id={tier.id}
                       accentColor={tier.color}
+                      isDropTarget={Boolean(
+                        activeId &&
+                          hoveredContainer === tier.id &&
+                          dragOriginContainerRef.current !== tier.id,
+                      )}
                       emptyLabel={
                         mode === 'anilist_score' && tier.score_min !== null
                           ? `No anime rated ${tier.score_min}${tier.score_max !== tier.score_min ? `–${tier.score_max}` : ''}`
@@ -802,6 +1017,11 @@ export function TierBoard({
               >
                 <DroppableRowContainer
                   id={UNRANKED_ID}
+                  isDropTarget={Boolean(
+                    activeId &&
+                      hoveredContainer === UNRANKED_ID &&
+                      dragOriginContainerRef.current !== UNRANKED_ID,
+                  )}
                   emptyLabel="No unranked anime here. Drag items back to unrank them or import an AniList list."
                 >
                   {unrankedItems.map((item) => (
