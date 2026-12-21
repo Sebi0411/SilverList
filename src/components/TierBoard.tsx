@@ -939,6 +939,7 @@ export function TierBoard({
               return (
                 <div
                   key={tier.id}
+                  data-tier-row={tier.id}
                   className="flex border-b-2 border-white/[0.08] last:border-b-0"
                 >
                   {/* Bold Edo Woodblock Tier Plaque */}

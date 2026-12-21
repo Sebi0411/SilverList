@@ -558,6 +558,15 @@ export function App() {
       score_max: null,
     };
     setTiers((prev) => [...prev, newTier]);
+    // New tiers land at the bottom, usually off-screen: bring the row into view and flash it.
+    requestAnimationFrame(() => {
+      const row = document.querySelector<HTMLElement>(`[data-tier-row="${newTier.id}"]`);
+      if (!row) return;
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      row.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+      row.classList.add('tier-row-added');
+      row.addEventListener('animationend', () => row.classList.remove('tier-row-added'), { once: true });
+    });
     try {
       const saved = await upsertTier(newTier, isCloud);
       setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
