@@ -33,6 +33,10 @@ interface AniListSearchInputProps {
   compact?: boolean;
   /** Clear the input after picking an AniList suggestion (defaults to true). */
   clearOnSelect?: boolean;
+  /** Visual variant: 'add' highlights the input with an accent border and '+' icon. */
+  variant?: 'default' | 'add';
+  /** Optional DOM id attached to the underlying input element. */
+  inputId?: string;
   className?: string;
 }
 
@@ -47,6 +51,8 @@ export function AniListSearchInput({
   disabled = false,
   compact = false,
   clearOnSelect = true,
+  variant = 'default',
+  inputId,
   className = '',
 }: AniListSearchInputProps) {
   const [internalValue, setInternalValue] = useState('');
@@ -222,6 +228,13 @@ export function AniListSearchInput({
               }`}
               style={{ color: 'var(--sl-accent-soft)' }}
             />
+          ) : variant === 'add' ? (
+            <Plus
+              className={`pointer-events-none absolute top-1/2 -translate-y-1/2 ${
+                compact ? 'left-2.5 h-3.5 w-3.5' : 'left-3 h-4 w-4'
+              }`}
+              style={{ color: 'var(--sl-accent-soft)' }}
+            />
           ) : (
             <Search
               className={`pointer-events-none absolute top-1/2 -translate-y-1/2 text-slate-500 ${
@@ -231,6 +244,7 @@ export function AniListSearchInput({
           )}
 
           <input
+            id={inputId}
             ref={inputRef}
             type="text"
             role="combobox"
@@ -252,7 +266,19 @@ export function AniListSearchInput({
             }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
-            className={`w-full border bg-[#06080d] text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35 disabled:opacity-50 ${
+            style={
+              variant === 'add'
+                ? {
+                    borderColor: 'var(--sl-accent-border)',
+                    backgroundColor: 'var(--sl-accent-bg)',
+                  }
+                : undefined
+            }
+            className={`w-full border bg-[#06080d] text-slate-100 placeholder:text-slate-400 outline-none transition disabled:opacity-50 ${
+              variant === 'add'
+                ? 'focus:brightness-110 focus:ring-1 focus:ring-white/25'
+                : 'focus:border-white/35 placeholder:text-slate-500'
+            } ${
               compact
                 ? 'rounded-xl border-white/[0.1] py-1.5 pr-7 pl-8 text-xs'
                 : 'rounded-lg border-2 border-white/[0.1] py-2 pr-8 pl-9 text-sm'

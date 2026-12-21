@@ -1709,8 +1709,14 @@ export function WheelPage({
               type="button"
               onClick={handleSpin}
               disabled={isSpinning || entries.length === 0}
-              className="btn-silver inline-flex items-center gap-2.5 rounded-xl px-8 py-3 text-base font-extrabold tracking-tight transition active:scale-[0.98] disabled:opacity-45"
-              style={{ fontFamily: 'var(--font-display)' }}
+              className="btn-silver inline-flex items-center gap-2.5 rounded-xl px-8 py-3 text-base font-extrabold tracking-tight transition hover:-translate-y-0.5 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:translate-y-0"
+              style={{
+                fontFamily: 'var(--font-display)',
+                boxShadow:
+                  isSpinning || entries.length === 0
+                    ? undefined
+                    : '0 0 28px -4px rgba(var(--sl-accent-rgb), 0.7), 3px 3px 0px var(--sl-panel-shadow), inset 0 1px 0 #ffffff',
+              }}
             >
               <Sparkles className={`h-4 w-4 ${isSpinning ? 'animate-spin' : ''}`} />
               {isSpinning

@@ -311,6 +311,99 @@ export async function createTierList(
   return { list, tiers, items: [], isCloud: false, canEdit: true };
 }
 
+export async function duplicateTierList(
+  source: TierList,
+  sourceTiers: TierRow[],
+  sourceItems: TierItem[],
+  userId: string | null,
+  isCloud: boolean,
+): Promise<FullListData> {
+  const copyTitle = `${source.title} (Copy)`;
+
+  if (isCloud && isSupabaseConfigured && userId) {
+    const supabase = getSupabase()!;
+    const { data: created, error: listErr } = await supabase
+      .from('tier_lists')
+      .insert({
+        title: copyTitle,
+        mode: source.mode,
+        owner_id: userId,
+        anilist_username: source.anilist_username,
+      })
+      .select('*')
+      .single();
+    if (listErr) throw listErr;
+    const list = created as TierList;
+
+    const tierIds = new Map(sourceTiers.map((t) => [t.id, generateLocalId()]));
+    const tiersToInsert = sourceTiers.map((t) => ({
+      ...t,
+      id: tierIds.get(t.id)!,
+      list_id: list.id,
+    }));
+    const itemsToInsert = sourceItems.map((i) => ({
+      ...i,
+      id: generateLocalId(),
+      list_id: list.id,
+      tier_id: i.tier_id ? (tierIds.get(i.tier_id) ?? null) : null,
+    }));
+
+    try {
+      let savedTiers: TierRow[] = [];
+      let savedItems: TierItem[] = [];
+      if (tiersToInsert.length > 0) {
+        const { data, error } = await supabase
+          .from('tiers')
+          .insert(tiersToInsert)
+          .select('*')
+          .order('position', { ascending: true });
+        if (error) throw error;
+        savedTiers = (data ?? []) as TierRow[];
+      }
+      if (itemsToInsert.length > 0) {
+        const { data, error } = await supabase
+          .from('tier_items')
+          .insert(itemsToInsert)
+          .select('*')
+          .order('position', { ascending: true });
+        if (error) throw error;
+        savedItems = (data ?? []) as TierItem[];
+      }
+      return { list, tiers: savedTiers, items: savedItems, isCloud: true, canEdit: true };
+    } catch (err) {
+      await supabase.from('tier_lists').delete().eq('id', list.id);
+      throw err;
+    }
+  }
+
+  const now = new Date().toISOString();
+  const list: TierList = {
+    id: generateLocalId(),
+    title: copyTitle,
+    mode: source.mode,
+    anilist_username: source.anilist_username,
+    owner_id: userId,
+    is_public: false,
+    share_code: generateShareCode(),
+    created_at: now,
+    updated_at: now,
+  };
+  const tierIds = new Map(sourceTiers.map((t) => [t.id, generateLocalId()]));
+  const tiers = sourceTiers.map((t) => ({ ...t, id: tierIds.get(t.id)!, list_id: list.id }));
+  const items = sourceItems.map((i) => ({
+    ...i,
+    id: generateLocalId(),
+    list_id: list.id,
+    tier_id: i.tier_id ? (tierIds.get(i.tier_id) ?? null) : null,
+  }));
+
+  writeLocal(LOCAL_LISTS_KEY, [list, ...readLocal<TierList[]>(LOCAL_LISTS_KEY, [])]);
+  writeLocal(LOCAL_TIERS_KEY, [...readLocal<TierRow[]>(LOCAL_TIERS_KEY, []), ...tiers]);
+  writeLocal(LOCAL_ITEMS_KEY, [...readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []), ...items]);
+
+  return { list, tiers, items, isCloud: false, canEdit: true };
+}
+
 export async function updateListMeta(
   listId: string,
   patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public'>>,

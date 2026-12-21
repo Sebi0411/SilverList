@@ -9,6 +9,10 @@ import {
   UploadCloud,
   Undo2,
   X,
+  MoreHorizontal,
+  Pencil,
+  Copy,
+  Download,
 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
@@ -52,6 +56,7 @@ import {
   declineLocalUpload,
   deleteTierList,
   deleteTierRow,
+  duplicateTierList,
   fetchFullList,
   fetchMyLists,
   getUploadableLocalLists,
@@ -167,6 +172,9 @@ export function App() {
   const [pendingLocalUploads, setPendingLocalUploads] = useState<TierList[]>([]);
   const [uploadingLocalLists, setUploadingLocalLists] = useState(false);
   const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
+  const [listMenuOpen, setListMenuOpen] = useState(false);
+  const listMenuRef = useRef<HTMLDivElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [yatoMode, setYatoMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('silverlist_yato_mode') === '1';
@@ -307,6 +315,28 @@ export function App() {
     const timer = window.setTimeout(() => setConfirmDeleteListId(null), 4000);
     return () => window.clearTimeout(timer);
   }, [confirmDeleteListId]);
+
+  useEffect(() => {
+    if (!listMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (listMenuRef.current && !listMenuRef.current.contains(e.target as Node)) {
+        setListMenuOpen(false);
+        setConfirmDeleteListId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setListMenuOpen(false);
+        setConfirmDeleteListId(null);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [listMenuOpen]);
 
   const handleUploadPendingLocalLists = async () => {
     if (!profile || pendingLocalUploads.length === 0 || uploadingLocalLists) return;
@@ -527,6 +557,7 @@ export function App() {
 
   const handleDeleteList = async (listId: string) => {
     setConfirmDeleteListId(null);
+    setListMenuOpen(false);
     try {
       await deleteTierList(listId, isCloud);
       const remaining = lists.filter((l) => l.id !== listId);
@@ -546,6 +577,83 @@ export function App() {
     } catch (err) {
       showToast(getErrorMessage(err, 'Failed to delete list.'), 'err');
     }
+  };
+
+  const handleDuplicateList = async () => {
+    if (!activeList) return;
+    setListMenuOpen(false);
+    try {
+      const copy = await duplicateTierList(
+        activeList,
+        tiers,
+        items,
+        profile?.id ?? null,
+        isCloud,
+      );
+      openListReqIdRef.current++;
+      setLoadingList(false);
+      setListLoadError(null);
+      setShareCodeInUrl(null);
+      setShareCodeHeader(null);
+      setLists((prev) => {
+        const next = [copy.list, ...prev];
+        saveListOrder(next, profile?.id ?? null);
+        return next;
+      });
+      setActiveList(copy.list);
+      setActiveListIsCloud(copy.isCloud);
+      setActiveListCanEdit(copy.canEdit);
+      setTiers(copy.tiers);
+      setItems(copy.items);
+      window.history.replaceState(null, '', `#/list/${copy.list.id}`);
+      showToast(`Duplicated as "${copy.list.title}"`);
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to duplicate list.'), 'err');
+    }
+  };
+
+  const handleExportList = () => {
+    if (!activeList) return;
+    setListMenuOpen(false);
+    const payload = {
+      title: activeList.title,
+      mode: activeList.mode,
+      anilist_username: activeList.anilist_username,
+      exported_at: new Date().toISOString(),
+      tiers: tiers.map(({ label, color, position, score_min, score_max, id }) => ({
+        id,
+        label,
+        color,
+        position,
+        score_min,
+        score_max,
+      })),
+      items: items.map(
+        ({ tier_id, anilist_id, title, cover_url, user_score, watch_status, episodes_watched, total_episodes, position }) => ({
+          tier_id,
+          anilist_id,
+          title,
+          cover_url,
+          user_score,
+          watch_status,
+          episodes_watched,
+          total_episodes,
+          position,
+        }),
+      ),
+    };
+    const slug = activeList.title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'silverlist';
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exported "${activeList.title}" as JSON`);
   };
 
 
@@ -1124,8 +1232,8 @@ export function App() {
             >
               {/* Gintama Episode-Title-Card List Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="inline-grid max-w-full items-center">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-grid w-fit max-w-full items-center">
                     <span
                       aria-hidden="true"
                       style={{ fontFamily: 'var(--font-display)' }}
@@ -1134,6 +1242,7 @@ export function App() {
                       {activeList.title || 'Untitled Tier List'}
                     </span>
                     <input
+                      ref={titleInputRef}
                       size={1}
                       value={activeList.title}
                       onChange={(e) => handleTitleChange(e.target.value)}
@@ -1143,40 +1252,97 @@ export function App() {
                       className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-black uppercase tracking-tight text-white outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-2 focus:ring-white/25 sm:text-3xl"
                     />
                   </div>
-                  {isOwner && !isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
-                    confirmDeleteListId === activeList.id ? (
-                      <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-500/12 px-2 py-1">
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-200">
-                          <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
-                          Delete permanently?
-                        </span>
+                  <div className="relative" ref={listMenuRef}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setListMenuOpen((o) => !o);
+                        setConfirmDeleteListId(null);
+                      }}
+                      aria-label="List settings"
+                      aria-expanded={listMenuOpen}
+                      title="List settings"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-transparent text-slate-400 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-white"
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
+                    </button>
+
+                    {listMenuOpen && (
+                      <div className="manga-panel silver-top-hairline absolute top-full left-0 z-40 mt-1.5 w-48 rounded-xl p-1.5 shadow-2xl">
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setListMenuOpen(false);
+                              requestAnimationFrame(() => {
+                                titleInputRef.current?.focus();
+                                titleInputRef.current?.select();
+                              });
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/[0.07]"
+                          >
+                            <Pencil className="h-3.5 w-3.5 text-slate-400" />
+                            Rename list
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={() => handleDeleteList(activeList.id)}
-                          className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-rose-500"
+                          onClick={handleDuplicateList}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/[0.07]"
                         >
-                          Confirm
+                          <Copy className="h-3.5 w-3.5 text-slate-400" />
+                          Duplicate list
                         </button>
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteListId(null)}
-                          className="rounded-md px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                          onClick={handleExportList}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/[0.07]"
                         >
-                          Cancel
+                          <Download className="h-3.5 w-3.5 text-slate-400" />
+                          Export JSON
                         </button>
+
+                        {isOwner && !isGuestShareSession && (
+                          <>
+                            <div className="my-1 border-t border-white/[0.08]" />
+                            {confirmDeleteListId === activeList.id ? (
+                              <div className="space-y-1.5 rounded-lg border border-rose-500/40 bg-rose-500/12 p-2">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-rose-200">
+                                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                                  Delete permanently?
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteList(activeList.id)}
+                                    className="flex-1 rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white transition hover:bg-rose-500"
+                                  >
+                                    Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteListId(null)}
+                                    className="flex-1 rounded-md px-2 py-1 text-[11px] font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteListId(activeList.id)}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-300 transition hover:bg-rose-500/12"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                Delete list
+                              </button>
+                            )}
+                          </>
+                        )}
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteListId(activeList.id)}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-400"
-                        title="Delete current list"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        Delete
-                      </button>
-                    )
-                  )}
+                    )}
+                  </div>
                   {isGuestShareSession && (
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
                       <Sparkles className="h-3.5 w-3.5" />
