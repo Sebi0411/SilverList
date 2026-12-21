@@ -63,7 +63,8 @@ npm run preview  # Preview production build locally
 2. **Collaboration & RLS:**
    - Guest editing works by sending the `x-share-code` request header (`setShareCodeHeader` in `src/lib/supabase.ts`), checked by `public.can_view_list` / `public.can_edit_list` in Postgres.
    - Account-based invites use the `public.add_collaborator_by_email` RPC.
-   - Both `tier_items` and `tiers` must remain in the `supabase_realtime` publication.
+   - Live sync uses Realtime **broadcast** on the `silverlist:<listId>` channel: after a save lands, the client sends `changed` and peers refetch with their own client. Don't switch back to `postgres_changes`: Realtime's RLS check never sees a guest's `x-share-code`, so guests would miss updates.
+   - Cloud item saves send only the cards whose `tier_id`/`position` changed, so a stale client can't overwrite others' moves.
    - Keep `tier_lists.mode` restricted to `'manual' | 'anilist_score'` in Supabase; `The Wheel™` is a client-side `AppTab` (`localStorage` + URL share links) that does not require DB schema changes.
 3. **Secrets & Environment Variables:**
    - **Never** commit `.env` or put `ANILIST_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, or `SUPABASE_SERVICE_ROLE_KEY` in frontend code or `VITE_*` variables.

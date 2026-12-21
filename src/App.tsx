@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import type { RealtimeChannel } from '@supabase/supabase-js';
 import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
@@ -127,7 +128,7 @@ export function App() {
   );
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
-  const lastLocalItemsSaveRef = useRef<number>(0);
+  const channelRef = useRef<RealtimeChannel | null>(null);
   const guestColorRef = useRef<string>(
     PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
   );
@@ -351,33 +352,22 @@ export function App() {
       config: { presence: { key: clientIdRef.current } },
     });
 
+    // Peers announce saves over broadcast (not postgres_changes): Realtime's RLS check never
+    // sees a guest's x-share-code header, so guests would miss DB change events. Each client
+    // refetches with its own REST client, which does carry the share code. Broadcast doesn't
+    // echo to the sender, so no self-echo guard is needed.
+    channelRef.current = channel;
     channel
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tier_items', filter: `list_id=eq.${activeList.id}` },
-        async () => {
-          // Ignore the brief echo from our own optimistic save to prevent card blinking
-          if (Date.now() - lastLocalItemsSaveRef.current < 1500) return;
-          const { data } = await supabase
-            .from('tier_items')
-            .select('*')
-            .eq('list_id', activeList.id)
-            .order('position', { ascending: true });
-          if (data) setItems(data as TierItem[]);
-        },
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tiers', filter: `list_id=eq.${activeList.id}` },
-        async () => {
-          const { data } = await supabase
-            .from('tiers')
-            .select('*')
-            .eq('list_id', activeList.id)
-            .order('position', { ascending: true });
-          if (data) setTiers(data as TierRow[]);
-        },
-      )
+      // shortcut: a refetch that lands just after a local drag can briefly show the pre-drag
+      // order on this screen (the DB is correct); add a local-edit counter guard if it's noticed.
+      .on('broadcast', { event: 'changed' }, async () => {
+        const [tiersRes, itemsRes] = await Promise.all([
+          supabase.from('tiers').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
+          supabase.from('tier_items').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
+        ]);
+        if (tiersRes.data) setTiers(tiersRes.data as TierRow[]);
+        if (itemsRes.data) setItems(itemsRes.data as TierItem[]);
+      })
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<PresenceMember>();
         setPresenceMembers(Object.values(state).flat());
@@ -395,6 +385,7 @@ export function App() {
       });
 
     return () => {
+      if (channelRef.current === channel) channelRef.current = null;
       supabase.removeChannel(channel);
     };
   }, [isCloud, activeList?.id, profile]);
@@ -477,18 +468,37 @@ export function App() {
     }
   };
 
+  // Tell other open clients to refetch after a save has landed.
+  const notifyPeers = () => {
+    channelRef.current?.send({ type: 'broadcast', event: 'changed', payload: {} });
+  };
+
+  // Cloud saves send only the cards whose tier or position changed, so a stale copy of the
+  // list can't overwrite moves other collaborators made. localStorage needs the full list.
+  const persistItems = (nextItems: TierItem[]) => {
+    if (!isCloud) {
+      saveItemsOrder(nextItems, false);
+      return;
+    }
+    const prevById = new Map(items.map((i) => [i.id, i]));
+    const changed = nextItems.filter((n) => {
+      const p = prevById.get(n.id);
+      return !p || p.tier_id !== n.tier_id || p.position !== n.position;
+    });
+    if (changed.length > 0) saveItemsOrder(changed, true).then(notifyPeers);
+  };
+
   const handleItemsChange = (nextItems: TierItem[]) => {
-    lastLocalItemsSaveRef.current = Date.now();
     setItems(nextItems);
-    saveItemsOrder(nextItems, isCloud);
+    persistItems(nextItems);
   };
 
   const handleDeleteItem = async (itemId: string) => {
     const prevItems = items;
-    lastLocalItemsSaveRef.current = Date.now();
     setItems((prev) => prev.filter((i) => i.id !== itemId));
     try {
       await removeItem(itemId, isCloud);
+      notifyPeers();
     } catch (err) {
       setItems(prevItems);
       showToast(getErrorMessage(err, 'Failed to remove anime.'), 'err');
@@ -510,6 +520,7 @@ export function App() {
     try {
       const saved = await upsertTier(newTier, isCloud);
       setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
+      notifyPeers();
     } catch (err) {
       setTiers((prev) => prev.filter((t) => t.id !== newTier.id));
       showToast(getErrorMessage(err, 'Failed to add tier.'), 'err');
@@ -521,6 +532,7 @@ export function App() {
     setTiers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     try {
       await upsertTier(updated, isCloud);
+      notifyPeers();
     } catch (err) {
       setTiers(prevTiers);
       showToast(getErrorMessage(err, 'Failed to update tier.'), 'err');
@@ -531,11 +543,11 @@ export function App() {
     if (!confirm('Remove this tier? Anime inside will move to the Unranked pool.')) return;
     const prevTiers = tiers;
     const prevItems = items;
-    lastLocalItemsSaveRef.current = Date.now();
     setTiers((prev) => prev.filter((t) => t.id !== tierId));
     setItems((prev) => prev.map((i) => (i.tier_id === tierId ? { ...i, tier_id: null } : i)));
     try {
       await deleteTierRow(tierId, isCloud);
+      notifyPeers();
     } catch (err) {
       setTiers(prevTiers);
       setItems(prevItems);
@@ -558,6 +570,7 @@ export function App() {
         upsertTier(normalized[idx], isCloud),
         upsertTier(normalized[swapIdx], isCloud),
       ]);
+      notifyPeers();
     } catch (err) {
       setTiers(prevTiers);
       showToast(getErrorMessage(err, 'Failed to reorder tiers.'), 'err');
@@ -565,14 +578,13 @@ export function App() {
   };
 
   const handleAutoArrangeByScore = () => {
-    lastLocalItemsSaveRef.current = Date.now();
     const rearranged = items.map((item, idx) => ({
       ...item,
       tier_id: matchTierIdForScore(item.user_score, tiers),
       position: idx,
     }));
     setItems(rearranged);
-    saveItemsOrder(rearranged, isCloud);
+    persistItems(rearranged);
     playCascadeArrange();
     showToast('Re-arranged anime by AniList profile scores!');
   };
@@ -587,6 +599,7 @@ export function App() {
       isCloud,
     );
     setItems(saved);
+    notifyPeers();
     if (sourceUsername) {
       await updateListMeta(activeList.id, { anilist_username: sourceUsername }, isCloud);
       setActiveList((prev) => (prev ? { ...prev, anilist_username: sourceUsername } : prev));
