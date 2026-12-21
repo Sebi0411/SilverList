@@ -45,6 +45,7 @@ const WheelPage = lazy(() =>
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import { consumeOAuthReturnHash, handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
+  addAnimeToListsUnranked,
   addSingleAnimeItem,
   createTierList,
   declineLocalUpload,
@@ -98,6 +99,48 @@ const GINTAMA_EPISODE_SUBTITLES = [
   'EP. 316 — Sometimes A Show Starts In D-Tier And Ends Up Living Rent-Free In Your Head',
   'EP. 367 — Odd Jobs Never Refuse A Good Rewatch (Unless Rent Is Due)',
 ];
+
+const LIST_ORDER_KEY_PREFIX = 'silverlist_list_order_v1:';
+
+function getListOrderKey(userId: string | null | undefined): string {
+  return `${LIST_ORDER_KEY_PREFIX}${userId ?? 'local'}`;
+}
+
+function readSavedListOrder(userId: string | null | undefined): string[] {
+  try {
+    const raw = localStorage.getItem(getListOrderKey(userId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveListOrder(listsToSave: TierList[], userId: string | null | undefined): void {
+  try {
+    localStorage.setItem(
+      getListOrderKey(userId),
+      JSON.stringify(listsToSave.map((l) => l.id)),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function applySavedListOrder(fetched: TierList[], userId: string | null | undefined): TierList[] {
+  const savedIds = readSavedListOrder(userId);
+  if (savedIds.length === 0) return fetched;
+  const rank = new Map(savedIds.map((id, idx) => [id, idx]));
+  return [...fetched].sort((a, b) => {
+    const ra = rank.get(a.id);
+    const rb = rank.get(b.id);
+    if (ra !== undefined && rb !== undefined) return ra - rb;
+    if (ra !== undefined) return 1; // Newly created/unranked lists sit at the front
+    if (rb !== undefined) return -1;
+    return 0;
+  });
+}
 
 function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message;
@@ -391,7 +434,7 @@ export function App() {
     setPendingLocalUploads(failed);
 
     if (moved.size > 0) {
-      const myLists = await fetchMyLists(profile.id);
+      const myLists = applySavedListOrder(await fetchMyLists(profile.id), profile.id);
       setLists(myLists);
 
       const activeMovedId = activeList ? moved.get(activeList.id) : undefined;
@@ -427,7 +470,7 @@ export function App() {
     if (!profile) return;
     const newId = await uploadLocalList(listId, profile.id);
     setPendingLocalUploads((prev) => prev.filter((l) => l.id !== listId));
-    const myLists = await fetchMyLists(profile.id);
+    const myLists = applySavedListOrder(await fetchMyLists(profile.id), profile.id);
     setLists(myLists);
     window.history.replaceState(null, '', `#/list/${newId}`);
     await openList(newId, null);
@@ -452,7 +495,7 @@ export function App() {
       }
 
       const routeListId = route.listId;
-      const myLists = await fetchMyLists(profile?.id ?? null);
+      const myLists = applySavedListOrder(await fetchMyLists(profile?.id ?? null), profile?.id ?? null);
       if (!active) return;
       setLists(myLists);
 
@@ -590,6 +633,19 @@ export function App() {
     }
   };
 
+  const handleReorderLists = (mode: ListMode, orderedIds: string[]) => {
+    setLists((prev) => {
+      const byId = new Map(prev.map((l) => [l.id, l]));
+      const reorderedModeLists = orderedIds
+        .map((id) => byId.get(id))
+        .filter((l): l is TierList => Boolean(l));
+      let cursor = 0;
+      const next = prev.map((l) => (l.mode === mode ? (reorderedModeLists[cursor++] ?? l) : l));
+      saveListOrder(next, profile?.id ?? null);
+      return next;
+    });
+  };
+
   const handleCreateList = async (mode: ListMode) => {
     const defaultTitle =
       mode === 'anilist_score' ? 'AniList Score Ranking' : 'New Anime Tier List';
@@ -598,7 +654,11 @@ export function App() {
       setListLoadError(null);
       setShareCodeInUrl(null);
       setShareCodeHeader(null);
-      setLists((prev) => [full.list, ...prev]);
+      setLists((prev) => {
+        const next = [full.list, ...prev];
+        saveListOrder(next, profile?.id ?? null);
+        return next;
+      });
       setActiveList(full.list);
       setActiveListIsCloud(full.isCloud);
       setActiveListCanEdit(full.canEdit);
@@ -626,6 +686,7 @@ export function App() {
       await deleteTierList(listId, isCloud);
       const remaining = lists.filter((l) => l.id !== listId);
       setLists(remaining);
+      saveListOrder(remaining, profile?.id ?? null);
       const sameModeRemaining = remaining.filter((l) => l.mode === activeMode);
       if (sameModeRemaining.length > 0) {
         window.history.replaceState(null, '', `#/list/${sameModeRemaining[0].id}`);
@@ -870,6 +931,56 @@ export function App() {
     }
   };
 
+  const handleAddWheelWinnerToLists = async (
+    listIds: string[],
+    anime: { anilist_id: number; title: string; cover_url: string | null; episodes?: number },
+  ): Promise<string[]> => {
+    const listsAreCloud = Boolean(isSupabaseConfigured && profile);
+    const { addedItems, alreadyPresentIds, failedListIds } = await addAnimeToListsUnranked(
+      listIds,
+      anime,
+      listsAreCloud,
+    );
+
+    // Keep currently loaded activeList items in sync if it was one of the targets
+    const addedForActive = activeList
+      ? addedItems.find((item) => item.list_id === activeList.id)
+      : undefined;
+    if (addedForActive) {
+      setItems((prev) =>
+        prev.some((i) => i.id === addedForActive.id) ? prev : [...prev, addedForActive],
+      );
+      notifyPeers();
+    }
+
+    const listTitleById = new Map(lists.map((l) => [l.id, l.title]));
+
+    if (addedItems.length > 0) {
+      playImportSuccess();
+      if (listIds.length === 1) {
+        const title = listTitleById.get(listIds[0]) ?? 'tier list';
+        showToast(`Added "${anime.title}" to "${title}" (Unranked)`);
+      } else {
+        const extra =
+          alreadyPresentIds.length > 0 ? ` (${alreadyPresentIds.length} already had it)` : '';
+        showToast(
+          `Added "${anime.title}" to ${addedItems.length} ${addedItems.length === 1 ? 'list' : 'lists'} (Unranked)${extra}`,
+        );
+      }
+    } else if (alreadyPresentIds.length > 0 && failedListIds.length === 0) {
+      if (listIds.length === 1) {
+        const title = listTitleById.get(listIds[0]) ?? 'that list';
+        showToast(`"${anime.title}" is already in "${title}"`, 'err');
+      } else {
+        showToast(`"${anime.title}" is already in all your lists`, 'err');
+      }
+    } else if (failedListIds.length > 0) {
+      showToast(`Could not add "${anime.title}" to some lists (check edit permissions).`, 'err');
+    }
+
+    return [...addedItems.map((i) => i.list_id), ...alreadyPresentIds];
+  };
+
   const handleAddSingleAnime = async (anime: AniListSearchResult) => {
     if (!activeList || readOnly) return;
     if (items.some((i) => i.anilist_id === anime.anilist_id)) {
@@ -1015,6 +1126,7 @@ export function App() {
         lists={lists}
         activeList={activeList}
         onSelectList={handleSelectList}
+        onReorderLists={handleReorderLists}
         onCreateList={handleCreateList}
         profile={profile}
         isCloud={isCloud}
@@ -1143,6 +1255,9 @@ export function App() {
                 <WheelPage
                   profile={profile}
                   yatoMode={yatoMode}
+                  tierLists={lists}
+                  defaultTargetListId={activeList?.id ?? null}
+                  onAddWinnerToTierLists={handleAddWheelWinnerToLists}
                   onShowToast={showToast}
                   onOpenLinkAniList={() => {
                     setLinkAniListOnly(true);

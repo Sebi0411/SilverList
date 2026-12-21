@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  DndContext,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  horizontalListSortingStrategy,
+  useSortable,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
   Share2,
   LogIn,
   LogOut,
@@ -16,12 +31,60 @@ import {
 } from 'lucide-react';
 import type { AppTab, ListMode, PresenceMember, TierList, UserProfile } from '../types';
 
+interface SortableListChipProps {
+  list: TierList;
+  isActive: boolean;
+  isDraggable: boolean;
+  onSelect: (listId: string) => void;
+}
+
+function SortableListChip({ list, isActive, isDraggable, onSelect }: SortableListChipProps) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: list.id,
+    disabled: !isDraggable,
+  });
+
+  const style: React.CSSProperties = {
+    transform: transform
+      ? CSS.Transform.toString({ ...transform, y: 0, scaleX: 1, scaleY: 1 })
+      : undefined,
+    transition,
+    zIndex: isDragging ? 30 : undefined,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...(isDraggable ? attributes : {})}
+      {...(isDraggable ? listeners : {})}
+      className={`shrink-0 ${isDragging ? 'opacity-90' : ''}`}
+    >
+      <button
+        type="button"
+        onClick={() => onSelect(list.id)}
+        title={isDraggable ? 'Click to open • Drag to reorder' : list.title}
+        className={`kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold tracking-wide transition ${
+          isDraggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+        } ${
+          isActive
+            ? 'accent-chip-active'
+            : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'
+        } ${isDragging ? 'shadow-lg shadow-black/70 ring-1 ring-white/30' : ''}`}
+      >
+        <span className="kinetic-unskew inline-block">{list.title}</span>
+      </button>
+    </div>
+  );
+}
+
 interface HeaderProps {
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
   lists: TierList[];
   activeList: TierList | null;
   onSelectList: (listId: string) => void;
+  onReorderLists: (mode: ListMode, orderedIds: string[]) => void;
   onCreateList: (mode: ListMode) => void;
   profile: UserProfile | null;
   isCloud: boolean;
@@ -51,6 +114,7 @@ export function Header({
   lists,
   activeList,
   onSelectList,
+  onReorderLists,
   onCreateList,
   profile,
   isCloud,
@@ -90,6 +154,26 @@ export function Header({
 
   const isWheelTab = activeTab === 'wheel';
   const modeLists = isWheelTab ? [] : lists.filter((l) => l.mode === activeTab);
+
+  const listSensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    }),
+  );
+
+  const handleListDragEnd = (event: DragEndEvent) => {
+    if (isWheelTab) return;
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIndex = modeLists.findIndex((l) => l.id === active.id);
+    const newIndex = modeLists.findIndex((l) => l.id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+    const reordered = arrayMove(modeLists, oldIndex, newIndex);
+    onReorderLists(
+      activeTab,
+      reordered.map((l) => l.id),
+    );
+  };
 
   return (
     <motion.header
@@ -378,19 +462,26 @@ export function Header({
       {!isWheelTab && (
         <div className="border-t border-white/[0.06] bg-[#080b12]/80">
           <div className="mx-auto flex w-full items-center gap-2 overflow-x-auto px-4 py-1.5 sm:px-8 lg:px-12 xl:px-16">
-            {modeLists.map((l) => (
-              <button
-                key={l.id}
-                onClick={() => onSelectList(l.id)}
-                className={`kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold tracking-wide transition ${
-                  activeList?.id === l.id
-                    ? 'accent-chip-active'
-                    : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'
-                }`}
+            <DndContext
+              sensors={listSensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleListDragEnd}
+            >
+              <SortableContext
+                items={modeLists.map((l) => l.id)}
+                strategy={horizontalListSortingStrategy}
               >
-                <span className="kinetic-unskew inline-block">{l.title}</span>
-              </button>
-            ))}
+                {modeLists.map((l) => (
+                  <SortableListChip
+                    key={l.id}
+                    list={l}
+                    isActive={activeList?.id === l.id}
+                    isDraggable={modeLists.length > 1}
+                    onSelect={onSelectList}
+                  />
+                ))}
+              </SortableContext>
+            </DndContext>
             {activeList &&
               activeList.mode === activeTab &&
               !modeLists.some((l) => l.id === activeList.id) && (
@@ -402,7 +493,7 @@ export function Header({
               )}
             <button
               onClick={() => onCreateList(activeTab)}
-              className="kinetic-skew inline-flex items-center whitespace-nowrap rounded-md border border-dashed border-white/20 px-3 py-1 text-xs font-semibold text-slate-400 transition hover:border-white/40 hover:text-slate-100"
+              className="kinetic-skew inline-flex shrink-0 items-center whitespace-nowrap rounded-md border border-dashed border-white/20 px-3 py-1 text-xs font-semibold text-slate-400 transition hover:border-white/40 hover:text-slate-100"
             >
               <span className="kinetic-unskew inline-flex items-center gap-1">
                 <Plus className="h-3.5 w-3.5" />

@@ -11,6 +11,7 @@ import {
   Building2,
   Clock,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
@@ -34,6 +35,14 @@ const STATUS_LABELS: Record<string, string> = {
   paused: 'Paused',
   dropped: 'Dropped',
   planning: 'Planning',
+};
+
+const STATUS_BADGE_STYLES: Record<string, string> = {
+  completed: 'border-emerald-400/35 bg-emerald-500/14 text-emerald-300',
+  current: 'border-cyan-400/35 bg-cyan-500/14 text-cyan-200',
+  paused: 'border-orange-400/35 bg-orange-500/14 text-orange-200',
+  dropped: 'border-rose-400/35 bg-rose-500/14 text-rose-300',
+  planning: 'border-indigo-400/35 bg-indigo-500/14 text-indigo-200',
 };
 
 const FORMAT_LABELS: Record<string, string> = {
@@ -199,7 +208,7 @@ export function CardInspectModal({
                       Tier {currentTier.label}
                     </span>
                   ) : (
-                    <span className="rounded-md border border-white/10 bg-white/[0.06] px-2.5 py-0.5 font-mono text-[11px] font-semibold text-slate-300">
+                    <span className="rounded-md border border-dashed border-indigo-400/50 bg-indigo-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-200">
                       Unranked
                     </span>
                   ))}
@@ -226,8 +235,23 @@ export function CardInspectModal({
                   </span>
                 )}
 
+                {details?.popularity !== null && details?.popularity !== undefined && details.popularity > 0 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border border-teal-400/30 bg-teal-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-teal-200 tabular-nums"
+                    title="Users with this anime on their AniList"
+                  >
+                    <Users className="h-3 w-3 text-teal-300" />
+                    Popularity {details.popularity.toLocaleString()}
+                  </span>
+                )}
+
                 {item.watch_status && (
-                  <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-slate-300">
+                  <span
+                    className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-semibold ${
+                      STATUS_BADGE_STYLES[item.watch_status] ??
+                      'border-white/[0.1] bg-white/[0.05] text-slate-300'
+                    }`}
+                  >
                     {STATUS_LABELS[item.watch_status] ?? item.watch_status}
                   </span>
                 )}

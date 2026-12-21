@@ -16,6 +16,7 @@ import {
   Sparkles,
   Building2,
   Calendar,
+  Users,
 } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
@@ -1785,6 +1786,17 @@ export default function CurtainCallModal({
                         AniList {liveDetails.averageScore}%
                       </span>
                     )}
+                    {liveDetails?.popularity !== null &&
+                      liveDetails?.popularity !== undefined &&
+                      liveDetails.popularity > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded border border-teal-400/30 bg-teal-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-teal-200 tabular-nums"
+                          title="Users with this anime on their AniList"
+                        >
+                          <Users className="h-3 w-3 text-teal-300" />
+                          Popularity {liveDetails.popularity.toLocaleString()}
+                        </span>
+                      )}
                     {liveDetails?.studio && (
                       <span className="inline-flex items-center gap-1 text-xs text-slate-300">
                         <Building2 className="h-3 w-3 text-slate-500" />

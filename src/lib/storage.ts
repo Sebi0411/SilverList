@@ -519,6 +519,132 @@ export async function removeItem(itemId: string, isCloud: boolean): Promise<void
   );
 }
 
+export interface AddAnimeToListsResult {
+  addedItems: TierItem[];
+  alreadyPresentIds: string[];
+  failedListIds: string[];
+}
+
+export async function addAnimeToListsUnranked(
+  listIds: string[],
+  anime: {
+    anilist_id: number;
+    title: string;
+    cover_url: string | null;
+    episodes?: number;
+  },
+  isCloud: boolean,
+): Promise<AddAnimeToListsResult> {
+  const uniqueIds = Array.from(new Set(listIds));
+  const addedItems: TierItem[] = [];
+  const alreadyPresentIds: string[] = [];
+  const failedListIds: string[] = [];
+
+  if (uniqueIds.length === 0) {
+    return { addedItems, alreadyPresentIds, failedListIds };
+  }
+
+  if (isCloud && isSupabaseConfigured) {
+    const supabase = getSupabase()!;
+    await Promise.all(
+      uniqueIds.map(async (listId) => {
+        try {
+          const { data: existingRows, error: fetchErr } = await supabase
+            .from('tier_items')
+            .select('id, anilist_id, tier_id')
+            .eq('list_id', listId);
+          if (fetchErr) {
+            failedListIds.push(listId);
+            return;
+          }
+
+          const rows = (existingRows ?? []) as Array<{
+            id: string;
+            anilist_id: number;
+            tier_id: string | null;
+          }>;
+
+          if (rows.some((r) => r.anilist_id === anime.anilist_id)) {
+            alreadyPresentIds.push(listId);
+            return;
+          }
+
+          const unrankedCount = rows.filter((r) => r.tier_id === null).length;
+          const payload = {
+            id: generateLocalId(),
+            list_id: listId,
+            tier_id: null,
+            anilist_id: anime.anilist_id,
+            title: anime.title,
+            cover_url: anime.cover_url,
+            user_score: 0,
+            watch_status: null,
+            episodes_watched: 0,
+            total_episodes: anime.episodes ?? 0,
+            position: unrankedCount,
+          };
+
+          const { data: inserted, error: insertErr } = await supabase
+            .from('tier_items')
+            .insert(payload)
+            .select('*')
+            .single();
+
+          if (insertErr) {
+            if (insertErr.code === '23505') {
+              alreadyPresentIds.push(listId);
+            } else {
+              failedListIds.push(listId);
+            }
+            return;
+          }
+
+          if (inserted) {
+            addedItems.push(inserted as TierItem);
+          }
+        } catch {
+          failedListIds.push(listId);
+        }
+      }),
+    );
+
+    return { addedItems, alreadyPresentIds, failedListIds };
+  }
+
+  const allLocal = readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []);
+  const nextLocal = [...allLocal];
+
+  for (const listId of uniqueIds) {
+    const listItems = nextLocal.filter((i) => i.list_id === listId);
+    if (listItems.some((i) => i.anilist_id === anime.anilist_id)) {
+      alreadyPresentIds.push(listId);
+      continue;
+    }
+    const unrankedCount = listItems.filter((i) => i.tier_id === null).length;
+    const newItem: TierItem = {
+      id: generateLocalId(),
+      list_id: listId,
+      tier_id: null,
+      anilist_id: anime.anilist_id,
+      title: anime.title,
+      cover_url: anime.cover_url,
+      user_score: 0,
+      watch_status: null,
+      episodes_watched: 0,
+      total_episodes: anime.episodes ?? 0,
+      position: unrankedCount,
+    };
+    nextLocal.push(newItem);
+    addedItems.push(newItem);
+  }
+
+  if (addedItems.length > 0) {
+    writeLocal(LOCAL_ITEMS_KEY, nextLocal);
+  }
+
+  return { addedItems, alreadyPresentIds, failedListIds };
+}
+
 export async function addSingleAnimeItem(
   listId: string,
   anime: AniListSearchResult,
@@ -896,6 +1022,7 @@ export interface AniListMediaDetails {
   episodes: number | null;
   duration: number | null;
   averageScore: number | null;
+  popularity: number | null;
   genres: string[];
   studio: string | null;
   status: string | null;
@@ -922,6 +1049,7 @@ query ($id: Int) {
     episodes
     duration
     averageScore
+    popularity
     genres
     status
     studios(isMain: true) {
@@ -985,6 +1113,7 @@ export async function fetchAniListMediaDetails(
     episodes: media.episodes ?? null,
     duration: media.duration ?? null,
     averageScore: media.averageScore ?? null,
+    popularity: typeof media.popularity === 'number' ? media.popularity : null,
     genres: Array.isArray(media.genres) ? media.genres : [],
     studio: media.studios?.nodes?.[0]?.name ?? null,
     status: media.status ?? null,

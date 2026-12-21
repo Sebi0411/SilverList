@@ -21,8 +21,9 @@ import {
   Loader2,
   ExternalLink,
   Info,
+  Layers,
 } from 'lucide-react';
-import type { AniListAnimeEntry, TierItem, UserProfile, WheelEntry } from '../types';
+import type { AniListAnimeEntry, TierItem, TierList, UserProfile, WheelEntry } from '../types';
 import { fetchAniListAnimeList, type AniListSearchResult } from '../lib/storage';
 import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { isSupabaseConfigured } from '../lib/supabase';
@@ -51,8 +52,10 @@ const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
 const PTW_POOL_KEY = 'silverlist_ptw_pool_v1';
 const PTW_USER_KEY = 'silverlist_ptw_user_v1';
 const WHEEL_PICKS_KEY = 'silverlist_wheel_picks_v1';
+const WHEEL_ANIME_MIME = 'application/x-silverlist-anime';
 
-// Curated rich jewel-toned Edo dark-mode slice palette (high contrast with crisp light text)
+// Curated rich jewel-toned Edo dark-mode slice palette (high contrast with crisp light text).
+// First 10 indices are preserved; additional shades maximize distinctness for larger wheels.
 const SLICE_PALETTE = [
   '#b91c1c', // Edo crimson
   '#1d4ed8', // Indigo sapphire
@@ -64,7 +67,79 @@ const SLICE_PALETTE = [
   '#15803d', // Pine emerald
   '#4338ca', // Midnight iris
   '#c2410c', // Vermilion lantern
+  '#0e7490', // Deep cyan lacquer
+  '#a16207', // Antique bronze
+  '#9333ea', // Amethyst ink
+  '#047857', // Moss jade
+  '#9f1239', // Dark sakura wine
+  '#2563eb', // Cobalt wave
+  '#6d28d9', // Violet dusk
+  '#3f6212', // Matcha forest
+  '#86198f', // Deep orchid
+  '#9a3412', // Copper rust
+  '#155e75', // Slate harbor
+  '#4f46e5', // Twilight indigo
+  '#881337', // Burgundy silk
+  '#334155', // Steel slate
 ];
+
+/**
+ * Picks `count` colors minimizing duplicates across `existing` (and `reserve`, e.g. eliminated
+ * entries) while avoiding matching the immediately preceding slice or wrapping into slice 0.
+ */
+function pickNextSliceColors(
+  existing: Pick<WheelEntry, 'color'>[],
+  count: number,
+  reserve: Pick<WheelEntry, 'color'>[] = [],
+): string[] {
+  const counts = new Map<string, number>();
+  const reserveCounts = new Map<string, number>();
+  for (const c of SLICE_PALETTE) {
+    counts.set(c, 0);
+    reserveCounts.set(c, 0);
+  }
+  for (const e of existing) {
+    counts.set(e.color, (counts.get(e.color) ?? 0) + 1);
+  }
+  for (const e of reserve) {
+    reserveCounts.set(e.color, (reserveCounts.get(e.color) ?? 0) + 1);
+  }
+
+  const firstColor = existing[0]?.color ?? null;
+  let prevColor = existing[existing.length - 1]?.color ?? null;
+  const picked: string[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const isLastOfBatch = i === count - 1;
+    const minCount = Math.min(...SLICE_PALETTE.map((c) => counts.get(c) ?? 0));
+    let candidates = SLICE_PALETTE.filter((c) => (counts.get(c) ?? 0) === minCount);
+
+    // Prefer colors not currently sitting in eliminated/reserve either
+    if (candidates.length > 1) {
+      const minReserve = Math.min(...candidates.map((c) => reserveCounts.get(c) ?? 0));
+      candidates = candidates.filter((c) => (reserveCounts.get(c) ?? 0) === minReserve);
+    }
+
+    // Avoid matching the adjacent previous slice
+    if (prevColor && candidates.length > 1) {
+      const withoutPrev = candidates.filter((c) => c !== prevColor);
+      if (withoutPrev.length > 0) candidates = withoutPrev;
+    }
+
+    // Avoid wrapping into the very first slice's color on the last item
+    if (isLastOfBatch && firstColor && candidates.length > 1) {
+      const withoutFirst = candidates.filter((c) => c !== firstColor);
+      if (withoutFirst.length > 0) candidates = withoutFirst;
+    }
+
+    const chosen = candidates[0] ?? SLICE_PALETTE[i % SLICE_PALETTE.length];
+    picked.push(chosen);
+    counts.set(chosen, (counts.get(chosen) ?? 0) + 1);
+    prevColor = chosen;
+  }
+
+  return picked;
+}
 
 const DEFAULT_WHEEL_ENTRIES: WheelEntry[] = [
   { id: 'def-1', label: 'Gintama', color: SLICE_PALETTE[5], weight: 1 },
@@ -87,6 +162,12 @@ interface SliceSegment {
 interface WheelPageProps {
   profile: UserProfile | null;
   yatoMode: boolean;
+  tierLists: TierList[];
+  defaultTargetListId?: string | null;
+  onAddWinnerToTierLists: (
+    listIds: string[],
+    anime: { anilist_id: number; title: string; cover_url: string | null; episodes?: number },
+  ) => Promise<string[]>;
   onShowToast: (text: string, type?: 'ok' | 'err') => void;
   onOpenLinkAniList: () => void;
 }
@@ -157,6 +238,9 @@ function parseSharedEntriesFromHash(): WheelEntry[] | null {
 export function WheelPage({
   profile,
   yatoMode,
+  tierLists,
+  defaultTargetListId = null,
+  onAddWinnerToTierLists,
   onShowToast,
   onOpenLinkAniList,
 }: WheelPageProps) {
@@ -207,12 +291,21 @@ export function WheelPage({
     entry: WheelEntry;
     kind: 'winner' | 'eliminated' | 'survivor';
   } | null>(null);
+  const [selectedTargetListId, setSelectedTargetListId] = useState<string>(
+    () => defaultTargetListId ?? tierLists[0]?.id ?? '',
+  );
+  const [addingMode, setAddingMode] = useState<'one' | 'all' | null>(null);
+  const [addedToListIds, setAddedToListIds] = useState<Set<string>>(() => new Set());
   const [history, setHistory] = useState<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(
     () => readStored<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(WHEEL_HISTORY_KEY, []).slice(0, 5),
   );
   const [eliminatedEntries, setEliminatedEntries] = useState<WheelEntry[]>([]);
+  const [isDragOverWheel, setIsDragOverWheel] = useState(false);
+  const [draggedAlreadyOnWheel, setDraggedAlreadyOnWheel] = useState(false);
 
   const wheelContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingAnimeRef = useRef<AniListAnimeEntry | null>(null);
+  const wheelDropCounterRef = useRef(0);
   const rotationRef = useRef(0);
   const animFrameRef = useRef<number | null>(null);
   const pointerTimerRef = useRef<number | null>(null);
@@ -227,6 +320,54 @@ export function WheelPage({
       setPtwUsername(profile.anilist_username);
     }
   }, [profile?.anilist_username, ptwUsername]);
+
+  // Keep selected tier-list target valid as lists load or change
+  useEffect(() => {
+    if (tierLists.length === 0) {
+      setSelectedTargetListId('');
+      return;
+    }
+    setSelectedTargetListId((prev) => {
+      if (prev && tierLists.some((l) => l.id === prev)) return prev;
+      if (defaultTargetListId && tierLists.some((l) => l.id === defaultTargetListId)) {
+        return defaultTargetListId;
+      }
+      return tierLists[0].id;
+    });
+  }, [tierLists, defaultTargetListId]);
+
+  // Reset per-winner "added" badges when a new result modal opens
+  useEffect(() => {
+    setAddedToListIds(new Set());
+    setAddingMode(null);
+  }, [resultModal?.entry.id, resultModal?.kind]);
+
+  const handleAddWinnerToLists = async (listIds: string[], mode: 'one' | 'all') => {
+    if (!resultModal?.entry.anilist_id || listIds.length === 0 || addingMode) return;
+    const { entry } = resultModal;
+    const poolMatch =
+      ptwPool.find((a) => a.anilist_id === entry.anilist_id) ??
+      customPicks.find((a) => a.anilist_id === entry.anilist_id);
+
+    setAddingMode(mode);
+    try {
+      const presentOrAdded = await onAddWinnerToTierLists(listIds, {
+        anilist_id: entry.anilist_id!,
+        title: entry.label,
+        cover_url: entry.cover_url ?? null,
+        episodes: poolMatch?.total_episodes ?? 0,
+      });
+      if (presentOrAdded.length > 0) {
+        setAddedToListIds((prev) => {
+          const next = new Set(prev);
+          for (const id of presentOrAdded) next.add(id);
+          return next;
+        });
+      }
+    } finally {
+      setAddingMode(null);
+    }
+  };
 
   // Persist entries & PTW pool to localStorage
   useEffect(() => {
@@ -449,15 +590,18 @@ export function WheelPage({
       .map((l) => l.trim())
       .filter(Boolean);
 
-    setEntries((prev) => [
-      ...prev,
-      ...lines.map((line, i) => ({
-        id: generateLocalId(),
-        label: line.slice(0, 120),
-        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
-        weight: 1,
-      })),
-    ]);
+    setEntries((prev) => {
+      const colors = pickNextSliceColors(prev, lines.length, eliminatedEntries);
+      return [
+        ...prev,
+        ...lines.map((line, i) => ({
+          id: generateLocalId(),
+          label: line.slice(0, 120),
+          color: colors[i],
+          weight: 1,
+        })),
+      ];
+    });
     playWheelEntryToggle(true);
     setNewEntryText('');
   };
@@ -485,17 +629,20 @@ export function WheelPage({
 
     if (!isAnimeOnWheel(poolEntry)) {
       playWheelEntryToggle(true);
-      setEntries((prev) => [
-        ...prev,
-        {
-          id: generateLocalId(),
-          label: anime.title,
-          color: SLICE_PALETTE[prev.length % SLICE_PALETTE.length],
-          weight: 1,
-          anilist_id: anime.anilist_id,
-          cover_url: anime.cover_url,
-        },
-      ]);
+      setEntries((prev) => {
+        const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
+        return [
+          ...prev,
+          {
+            id: generateLocalId(),
+            label: anime.title,
+            color,
+            weight: 1,
+            anilist_id: anime.anilist_id,
+            cover_url: anime.cover_url,
+          },
+        ];
+      });
       onShowToast(`Added "${anime.title}" to The Wheel`);
     } else {
       onShowToast(`"${anime.title}" is already on The Wheel`);
@@ -511,15 +658,18 @@ export function WheelPage({
       setBulkMode(false);
       return;
     }
-    setEntries((prev) => [
-      ...prev,
-      ...lines.map((line, i) => ({
-        id: generateLocalId(),
-        label: line.slice(0, 120),
-        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
-        weight: 1,
-      })),
-    ]);
+    setEntries((prev) => {
+      const colors = pickNextSliceColors(prev, lines.length, eliminatedEntries);
+      return [
+        ...prev,
+        ...lines.map((line, i) => ({
+          id: generateLocalId(),
+          label: line.slice(0, 120),
+          color: colors[i],
+          weight: 1,
+        })),
+      ];
+    });
     setBulkText('');
     setBulkMode(false);
     playWheelEntryToggle(true);
@@ -637,19 +787,117 @@ export function WheelPage({
     }
     const shuffled = [...available].sort(() => Math.random() - 0.5);
     const picked = shuffled.slice(0, count);
-    setEntries((prev) => [
-      ...prev,
-      ...picked.map((anime, i) => ({
-        id: generateLocalId(),
-        label: anime.title,
-        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
-        weight: 1,
-        anilist_id: anime.anilist_id,
-        cover_url: anime.cover_url,
-      })),
-    ]);
+    setEntries((prev) => {
+      const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
+      return [
+        ...prev,
+        ...picked.map((anime, i) => ({
+          id: generateLocalId(),
+          label: anime.title,
+          color: colors[i],
+          weight: 1,
+          anilist_id: anime.anilist_id,
+          cover_url: anime.cover_url,
+        })),
+      ];
+    });
     playShuffleRiff();
     onShowToast(`Tossed ${picked.length} random AniList Picks onto The Wheel!`);
+  };
+
+  const handleAddAnimeToWheelOnly = (anime: AniListAnimeEntry) => {
+    if (isSpinning) return;
+    if (isAnimeOnWheel(anime)) {
+      onShowToast(`"${anime.title}" is already on The Wheel`);
+      return;
+    }
+    playWheelEntryToggle(true);
+    setEntries((prev) => {
+      const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
+      return [
+        ...prev,
+        {
+          id: generateLocalId(),
+          label: anime.title,
+          color,
+          weight: 1,
+          anilist_id: anime.anilist_id,
+          cover_url: anime.cover_url,
+        },
+      ];
+    });
+    onShowToast(`Added "${anime.title}" to The Wheel`);
+  };
+
+  const handleAnimeCardDragStart = (
+    e: React.DragEvent<HTMLDivElement>,
+    anime: AniListAnimeEntry,
+  ) => {
+    if (isSpinning) {
+      e.preventDefault();
+      return;
+    }
+    draggingAnimeRef.current = anime;
+    setDraggedAlreadyOnWheel(isAnimeOnWheel(anime));
+    try {
+      e.dataTransfer.setData(WHEEL_ANIME_MIME, JSON.stringify(anime));
+      e.dataTransfer.effectAllowed = 'copy';
+    } catch {
+      // Fallback relies on draggingAnimeRef
+    }
+  };
+
+  const handleAnimeCardDragEnd = () => {
+    draggingAnimeRef.current = null;
+    wheelDropCounterRef.current = 0;
+    setIsDragOverWheel(false);
+    setDraggedAlreadyOnWheel(false);
+  };
+
+  const isWheelAnimeDragEvent = (e: React.DragEvent): boolean =>
+    draggingAnimeRef.current !== null || Array.from(e.dataTransfer.types).includes(WHEEL_ANIME_MIME);
+
+  const handleWheelDragEnter = (e: React.DragEvent<HTMLElement>) => {
+    if (!isWheelAnimeDragEvent(e) || isSpinning) return;
+    e.preventDefault();
+    wheelDropCounterRef.current += 1;
+    setIsDragOverWheel(true);
+  };
+
+  const handleWheelDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (!isWheelAnimeDragEvent(e) || isSpinning) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleWheelDragLeave = (e: React.DragEvent<HTMLElement>) => {
+    if (!isWheelAnimeDragEvent(e)) return;
+    wheelDropCounterRef.current = Math.max(0, wheelDropCounterRef.current - 1);
+    if (wheelDropCounterRef.current === 0) {
+      setIsDragOverWheel(false);
+    }
+  };
+
+  const handleWheelDrop = (e: React.DragEvent<HTMLElement>) => {
+    if (!isWheelAnimeDragEvent(e)) return;
+    e.preventDefault();
+    wheelDropCounterRef.current = 0;
+    setIsDragOverWheel(false);
+    setDraggedAlreadyOnWheel(false);
+
+    let anime = draggingAnimeRef.current;
+    draggingAnimeRef.current = null;
+    if (!anime) {
+      try {
+        const raw = e.dataTransfer.getData(WHEEL_ANIME_MIME);
+        if (raw) anime = JSON.parse(raw) as AniListAnimeEntry;
+      } catch {
+        anime = null;
+      }
+    }
+    if (anime) {
+      handleAddAnimeToWheelOnly(anime);
+    }
   };
 
   const handleToggleAnimeOnWheel = (anime: AniListAnimeEntry) => {
@@ -667,17 +915,20 @@ export function WheelPage({
       );
     } else {
       playWheelEntryToggle(true);
-      setEntries((prev) => [
-        ...prev,
-        {
-          id: generateLocalId(),
-          label: anime.title,
-          color: SLICE_PALETTE[prev.length % SLICE_PALETTE.length],
-          weight: 1,
-          anilist_id: anime.anilist_id,
-          cover_url: anime.cover_url,
-        },
-      ]);
+      setEntries((prev) => {
+        const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
+        return [
+          ...prev,
+          {
+            id: generateLocalId(),
+            label: anime.title,
+            color,
+            weight: 1,
+            anilist_id: anime.anilist_id,
+            cover_url: anime.cover_url,
+          },
+        ];
+      });
     }
   };
 
@@ -690,17 +941,20 @@ export function WheelPage({
     }
     const shuffled = [...available].sort(() => Math.random() - 0.5);
     const picked = shuffled.slice(0, count);
-    setEntries((prev) => [
-      ...prev,
-      ...picked.map((anime, i) => ({
-        id: generateLocalId(),
-        label: anime.title,
-        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
-        weight: 1,
-        anilist_id: anime.anilist_id,
-        cover_url: anime.cover_url,
-      })),
-    ]);
+    setEntries((prev) => {
+      const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
+      return [
+        ...prev,
+        ...picked.map((anime, i) => ({
+          id: generateLocalId(),
+          label: anime.title,
+          color: colors[i],
+          weight: 1,
+          anilist_id: anime.anilist_id,
+          cover_url: anime.cover_url,
+        })),
+      ];
+    });
     playShuffleRiff();
     onShowToast(`Tossed ${picked.length} random Plan to Watch shows onto The Wheel!`);
   };
@@ -1119,7 +1373,66 @@ export function WheelPage({
         </section>
 
         {/* CENTER STAGE: THE WHEEL — Kabukichō Fukubiki Arena */}
-        <section className="manga-panel silver-top-hairline relative order-1 flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl px-4 py-6 xl:order-2">
+        <section
+          onDragEnter={handleWheelDragEnter}
+          onDragOver={handleWheelDragOver}
+          onDragLeave={handleWheelDragLeave}
+          onDrop={handleWheelDrop}
+          className={`manga-panel silver-top-hairline relative order-1 flex min-w-0 flex-1 flex-col items-center justify-center overflow-hidden rounded-xl px-4 py-6 transition-[box-shadow,border-color] duration-150 xl:order-2 ${
+            isDragOverWheel ? 'ring-2' : ''
+          }`}
+          style={
+            isDragOverWheel
+              ? {
+                  borderColor: draggedAlreadyOnWheel
+                    ? 'rgba(148, 163, 184, 0.55)'
+                    : 'var(--sl-accent)',
+                  boxShadow: draggedAlreadyOnWheel
+                    ? 'inset 0 0 0 2px rgba(148,163,184,0.35)'
+                    : 'inset 0 0 0 2px var(--sl-accent-border), 0 0 36px -8px var(--sl-accent-glow)',
+                }
+              : undefined
+          }
+        >
+          {isDragOverWheel && (
+            <div className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-xl border-2 border-dashed bg-[#05070c]/55 backdrop-blur-[2px]"
+              style={{
+                borderColor: draggedAlreadyOnWheel
+                  ? 'rgba(148, 163, 184, 0.55)'
+                  : 'var(--sl-accent)',
+              }}
+            >
+              <div
+                className="inline-flex items-center gap-2 rounded-full border px-5 py-2.5 text-sm font-extrabold shadow-2xl"
+                style={
+                  draggedAlreadyOnWheel
+                    ? {
+                        borderColor: 'rgba(148, 163, 184, 0.45)',
+                        backgroundColor: 'rgba(15, 23, 42, 0.94)',
+                        color: '#cbd5e1',
+                      }
+                    : {
+                        borderColor: 'var(--sl-accent-border)',
+                        backgroundColor: 'rgba(9, 13, 22, 0.94)',
+                        color: 'var(--sl-accent-soft)',
+                        boxShadow: '0 0 24px -4px var(--sl-accent-glow)',
+                      }
+                }
+              >
+                {draggedAlreadyOnWheel ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    Already on The Wheel (odds unchanged)
+                  </>
+                ) : (
+                  <>
+                    <Plus className="h-4 w-4" />
+                    Drop to add to The Wheel™
+                  </>
+                )}
+              </div>
+            </div>
+          )}
           {/* Tension vignette tightening during final deceleration */}
           <div
             aria-hidden="true"
@@ -1514,6 +1827,9 @@ export function WheelPage({
                           key={anime.anilist_id}
                           role="button"
                           tabIndex={0}
+                          draggable={!isSpinning}
+                          onDragStart={(e) => handleAnimeCardDragStart(e, anime)}
+                          onDragEnd={handleAnimeCardDragEnd}
                           aria-disabled={isSpinning}
                           onClick={() => handleToggleAnimeOnWheel(anime)}
                           onKeyDown={(e) => {
@@ -1539,13 +1855,14 @@ export function WheelPage({
                           title={
                             active
                               ? `Remove "${anime.title}" from The Wheel™`
-                              : `Add "${anime.title}" to The Wheel™`
+                              : `Click or drag onto The Wheel™ to add "${anime.title}"`
                           }
                         >
                           {anime.cover_url ? (
                             <img
                               src={anime.cover_url}
                               alt={anime.title}
+                              draggable={false}
                               loading="lazy"
                               decoding="async"
                               className={`h-full w-full object-cover select-none transition ${
@@ -1639,6 +1956,9 @@ export function WheelPage({
                           key={anime.anilist_id}
                           role="button"
                           tabIndex={0}
+                          draggable={!isSpinning}
+                          onDragStart={(e) => handleAnimeCardDragStart(e, anime)}
+                          onDragEnd={handleAnimeCardDragEnd}
                           aria-disabled={isSpinning}
                           onClick={() => handleToggleAnimeOnWheel(anime)}
                           onKeyDown={(e) => {
@@ -1664,13 +1984,14 @@ export function WheelPage({
                           title={
                             active
                               ? `Remove "${anime.title}" from The Wheel™`
-                              : `Add "${anime.title}" to The Wheel™`
+                              : `Click or drag onto The Wheel™ to add "${anime.title}"`
                           }
                         >
                           {anime.cover_url ? (
                             <img
                               src={anime.cover_url}
                               alt={anime.title}
+                              draggable={false}
                               loading="lazy"
                               decoding="async"
                               className={`h-full w-full object-cover select-none transition ${
@@ -2035,7 +2356,79 @@ export function WheelPage({
               </a>
             )}
 
-            <div className="mt-6 flex flex-wrap justify-center gap-2">
+            {resultModal.kind !== 'eliminated' &&
+              resultModal.entry.anilist_id &&
+              resultModal.entry.anilist_id > 0 &&
+              tierLists.length > 0 && (
+                <div className="mt-4 rounded-xl border border-white/[0.1] bg-[#060911]/85 p-3 text-left">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Add to Tier List (Unranked)
+                    </span>
+                    {tierLists.length > 1 && (
+                      <button
+                        type="button"
+                        disabled={addingMode !== null}
+                        onClick={() =>
+                          void handleAddWinnerToLists(
+                            tierLists.map((l) => l.id),
+                            'all',
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold transition hover:brightness-115 disabled:opacity-50"
+                        style={{
+                          borderColor: 'var(--sl-accent-border)',
+                          backgroundColor: 'var(--sl-accent-bg)',
+                          color: 'var(--sl-accent-soft)',
+                        }}
+                        title="Add this anime to the Unranked pool of all your tier lists"
+                      >
+                        {addingMode === 'all' ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : tierLists.every((l) => addedToListIds.has(l.id)) ? (
+                          <Check className="h-3 w-3" />
+                        ) : (
+                          <Layers className="h-3 w-3" />
+                        )}
+                        {tierLists.every((l) => addedToListIds.has(l.id))
+                          ? 'Added to All'
+                          : `Add to All (${tierLists.length})`}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={selectedTargetListId}
+                      onChange={(e) => setSelectedTargetListId(e.target.value)}
+                      disabled={addingMode !== null}
+                      className="min-w-0 flex-1 rounded-lg border border-white/12 bg-[#0b101b] px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none transition focus:border-white/35 disabled:opacity-50"
+                    >
+                      {tierLists.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.title} ({l.mode === 'anilist_score' ? 'Auto-Score' : 'Manual'})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={addingMode !== null || !selectedTargetListId}
+                      onClick={() => void handleAddWinnerToLists([selectedTargetListId], 'one')}
+                      className="btn-silver inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50"
+                    >
+                      {addingMode === 'one' ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : addedToListIds.has(selectedTargetListId) ? (
+                        <Check className="h-3.5 w-3.5" />
+                      ) : (
+                        <Plus className="h-3.5 w-3.5" />
+                      )}
+                      {addedToListIds.has(selectedTargetListId) ? 'Added' : 'Add'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
               {resultModal.kind === 'winner' && entries.length > 1 && (
                 <button
                   type="button"
