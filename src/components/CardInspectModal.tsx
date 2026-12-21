@@ -16,7 +16,7 @@ import {
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { HoloCard } from './HoloCard';
-import { isDarkHexColor } from './TierColorPicker';
+import { isDarkHexColor } from '../lib/colorUtils';
 
 interface CardInspectModalProps {
   item: TierItem | null;
@@ -77,6 +77,15 @@ export function CardInspectModal({
   const [details, setDetails] = useState<AniListMediaDetails | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
   const [expandedDesc, setExpandedDesc] = useState(false);
+  const [prevItemKey, setPrevItemKey] = useState<string | null>(item?.id ?? null);
+
+  const itemKey = item?.id ?? null;
+  if (prevItemKey !== itemKey) {
+    setPrevItemKey(itemKey);
+    setDetails(null);
+    setExpandedDesc(false);
+    setLoadingDetails(Boolean(item && item.anilist_id && item.anilist_id > 0));
+  }
 
   useEffect(() => {
     if (!item) return;
@@ -88,15 +97,11 @@ export function CardInspectModal({
   }, [item, onClose]);
 
   useEffect(() => {
-    setDetails(null);
-    setExpandedDesc(false);
     if (!item || !item.anilist_id || item.anilist_id <= 0) {
-      setLoadingDetails(false);
       return;
     }
 
     const controller = new AbortController();
-    setLoadingDetails(true);
     fetchAniListMediaDetails(item.anilist_id, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted) setDetails(res);

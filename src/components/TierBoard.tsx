@@ -38,12 +38,14 @@ import {
   Palette,
   X,
   Dices,
+  MoreVertical,
 } from 'lucide-react';
 import type { ListMode, TierItem, TierRow } from '../types';
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
-import { TierColorPicker, isDarkHexColor } from './TierColorPicker';
+import { TierColorPicker } from './TierColorPicker';
+import { isDarkHexColor } from '../lib/colorUtils';
 import { AniListSearchInput } from './AniListSearchInput';
 import type { AniListSearchResult } from '../lib/storage';
 import { emitCanvasBurst } from '../lib/canvasFx';
@@ -102,6 +104,7 @@ function AnimeCard({
   dropFx,
   isTopTier = false,
   disableHolo = false,
+  fillWidth = false,
 }: {
   item: TierItem;
   overlay?: boolean;
@@ -113,6 +116,7 @@ function AnimeCard({
   dropFx?: DropFxState | null;
   isTopTier?: boolean;
   disableHolo?: boolean;
+  fillWidth?: boolean;
 }) {
   const hoverRing = accentColor ?? 'var(--sl-accent-soft)';
   const isDropped = !overlay && dropFx?.id === item.id;
@@ -127,7 +131,11 @@ function AnimeCard({
   const cardInner = (
     <div
       onClick={!overlay && onInspect ? () => onInspect(item) : undefined}
-      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 overflow-hidden rounded-xl border-2 bg-[#0d111b] sm:h-[154px] sm:w-[112px] ${dropAnimClass} ${
+      className={`group anime-card-frame relative shrink-0 overflow-hidden rounded-xl border-2 bg-[#0d111b] ${
+        fillWidth
+          ? 'aspect-[112/154] w-full'
+          : 'h-[104px] w-[74px] sm:h-[154px] sm:w-[112px]'
+      } ${dropAnimClass} ${
         overlay
           ? 'scale-105 rotate-2 border-white/90 ring-2'
           : isTopTier
@@ -218,6 +226,7 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
   dropFx,
   isTopTier = false,
   disableHolo = false,
+  fillWidth = false,
 }: {
   item: TierItem;
   onDelete: (id: string) => void;
@@ -228,6 +237,7 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
   dropFx: DropFxState | null;
   isTopTier?: boolean;
   disableHolo?: boolean;
+  fillWidth?: boolean;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -247,7 +257,7 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
       style={style}
       {...attributes}
       {...listeners}
-      className={`relative focus:outline-none ${
+      className={`relative focus:outline-none ${fillWidth ? 'w-full' : ''} ${
         isDragging ? 'rounded-xl outline-2 outline-dashed outline-white/25 -outline-offset-2' : ''
       } ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
     >
@@ -261,6 +271,7 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
         dropFx={dropFx}
         isTopTier={isTopTier}
         disableHolo={disableHolo}
+        fillWidth={fillWidth}
       />
     </div>
   );
@@ -272,12 +283,14 @@ function DroppableRowContainer({
   emptyLabel,
   accentColor,
   isDropTarget = false,
+  asGrid = false,
 }: {
   id: string;
   children: React.ReactNode;
   emptyLabel: string;
   accentColor?: string;
   isDropTarget?: boolean;
+  asGrid?: boolean;
 }) {
   const { setNodeRef } = useDroppable({ id });
   const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
@@ -289,7 +302,11 @@ function DroppableRowContainer({
   return (
     <div
       ref={setNodeRef}
-      className="flex min-h-[144px] flex-1 flex-wrap items-center gap-2.5 p-2.5 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:min-h-[174px]"
+      className={
+        asGrid
+          ? 'grid min-h-[120px] flex-1 grid-cols-[repeat(auto-fill,minmax(84px,1fr))] content-start gap-2 p-2 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:grid-cols-[repeat(auto-fill,minmax(108px,1fr))] sm:gap-2.5 sm:p-2.5'
+          : 'flex min-h-[118px] flex-1 flex-wrap items-center gap-1.5 p-1.5 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:min-h-[174px] sm:gap-2.5 sm:p-2.5'
+      }
       style={{
         backgroundColor: isDropTarget ? 'var(--sl-accent-bg)' : 'transparent',
         backgroundImage: baseGradient,
@@ -298,7 +315,11 @@ function DroppableRowContainer({
     >
       {children}
       {!hasChildren && (
-        <span className="px-2 text-xs tracking-wide text-slate-500/90 select-none">
+        <span
+          className={`px-2 text-xs tracking-wide text-slate-500/90 select-none ${
+            asGrid ? 'col-span-full' : ''
+          }`}
+        >
           {emptyLabel}
         </span>
       )}
@@ -316,10 +337,12 @@ function TierLabelInput({
   darkBg?: boolean;
 }) {
   const [draft, setDraft] = useState(value);
+  const [prevValue, setPrevValue] = useState(value);
 
-  useEffect(() => {
+  if (prevValue !== value) {
+    setPrevValue(value);
     setDraft(value);
-  }, [value]);
+  }
 
   const commit = () => {
     const trimmed = draft.trim() || value;
@@ -338,11 +361,11 @@ function TierLabelInput({
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       style={{ fontFamily: 'var(--font-display)' }}
-      className={`w-full resize-none bg-transparent text-center font-extrabold leading-tight tracking-tight outline-none focus:rounded ${
+      className={`w-full resize-none bg-transparent text-center font-extrabold leading-none tracking-tight outline-none focus:rounded sm:leading-tight ${
         darkBg
           ? 'text-white placeholder:text-white/50 focus:bg-white/15'
           : 'text-zinc-950 placeholder:text-zinc-900/50 focus:bg-black/10'
-      } ${isShort ? 'text-2xl sm:text-3xl' : 'text-sm sm:text-lg'}`}
+      } ${isShort ? 'text-xl sm:text-3xl' : 'text-[11px] sm:text-lg'}`}
     />
   );
 }
@@ -366,10 +389,31 @@ export function TierBoard({
   const [overlayItem, setOverlayItem] = useState<TierItem | null>(null);
   const [dragItems, setDragItems] = useState<TierItem[] | null>(null);
   const [hoveredContainer, setHoveredContainer] = useState<string | null>(null);
+  const [dragOriginContainer, setDragOriginContainer] = useState<string | null>(null);
   const [, setCollisionTick] = useState(0);
   const [search, setSearch] = useState('');
   const [unrankedSearch, setUnrankedSearch] = useState('');
   const [mobilePoolOpen, setMobilePoolOpen] = useState(false);
+  const [rowMenuTierId, setRowMenuTierId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!rowMenuTierId) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest('[data-tier-row-menu]')) {
+        setRowMenuTierId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRowMenuTierId(null);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [rowMenuTierId]);
   const [statusFilter, setStatusFilter] = useState('all');
   const [colorMenuTierId, setColorMenuTierId] = useState<string | null>(null);
   const [colorAnchorEl, setColorAnchorEl] = useState<HTMLElement | null>(null);
@@ -701,6 +745,7 @@ export function TierBoard({
     clearDragTimers();
     const originContainer = findContainerIn(id, items);
     dragOriginContainerRef.current = originContainer;
+    setDragOriginContainer(originContainer);
     stableCollisionRef.current = null;
     latestRawOverIdRef.current = id;
     latestRawContainerRef.current = originContainer;
@@ -743,6 +788,7 @@ export function TierBoard({
   const handleDragCancel = (_event: DragCancelEvent) => {
     clearDragTimers();
     dragOriginContainerRef.current = null;
+    setDragOriginContainer(null);
     stableCollisionRef.current = null;
     latestRawOverIdRef.current = null;
     latestRawContainerRef.current = null;
@@ -760,6 +806,7 @@ export function TierBoard({
 
     clearDragTimers();
     dragOriginContainerRef.current = null;
+    setDragOriginContainer(null);
     stableCollisionRef.current = null;
     latestRawOverIdRef.current = null;
     latestRawContainerRef.current = null;
@@ -839,68 +886,72 @@ export function TierBoard({
   return (
     <div className="space-y-4">
       {/* Toolbar — Manga Panel Frame */}
-      <div className="manga-panel silver-top-hairline flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
+      <div className="manga-panel silver-top-hairline flex flex-col gap-2.5 rounded-xl p-2.5 sm:p-3 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between lg:gap-3">
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5 lg:w-auto lg:flex-1">
           {!readOnly && onAddAnime && (
             <AniListSearchInput
               onSelectAnime={onAddAnime}
               isAlreadyAdded={(id) => existingAniListIds.has(id)}
               addedBadgeLabel="In list"
               placeholder="Search AniList to add anime..."
-              className="min-w-[230px] flex-1 max-w-xs"
+              className="w-full sm:min-w-[230px] sm:flex-1 lg:max-w-xs"
             />
           )}
 
-          <div className="relative min-w-[175px] flex-1 max-w-[230px]">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              type="text"
-              placeholder="Filter this list..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-lg border-2 border-white/[0.1] bg-[#05070c] py-2 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"
-            />
+          <div className="flex w-full items-center gap-2 sm:w-auto sm:flex-1">
+            <div className="relative min-w-0 flex-1 lg:max-w-[230px]">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
+              <input
+                type="text"
+                placeholder="Filter this list..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full rounded-lg border-2 border-white/[0.1] bg-[#05070c] py-2 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"
+              />
+            </div>
+
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="shrink-0 rounded-lg border-2 border-white/[0.1] bg-[#05070c] px-2.5 py-2 text-xs text-slate-200 outline-none transition focus:border-white/35 sm:px-3 sm:text-sm"
+            >
+              <option value="all">All Statuses</option>
+              <option value="completed">Completed</option>
+              <option value="current">Watching</option>
+              <option value="paused">Paused</option>
+              <option value="dropped">Dropped</option>
+              <option value="planning">Planning</option>
+            </select>
+
+            <span className="hidden shrink-0 rounded border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-xs font-semibold text-slate-300 sm:inline-flex">
+              {filteredItems.length} / {items.length} anime
+            </span>
           </div>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border-2 border-white/[0.1] bg-[#05070c] px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-white/35"
-          >
-            <option value="all">All Statuses</option>
-            <option value="completed">Completed</option>
-            <option value="current">Watching</option>
-            <option value="paused">Paused</option>
-            <option value="dropped">Dropped</option>
-            <option value="planning">Planning</option>
-          </select>
-
-          <span className="rounded border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-xs font-semibold text-slate-300">
-            {filteredItems.length} / {items.length} anime
-          </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full items-center gap-1.5 sm:gap-2 lg:w-auto">
           {unrankedItems.length > 0 && (
             <button
               onClick={() => setRouletteOpen(true)}
-              className="accent-tab-active kinetic-skew inline-flex items-center rounded-lg border px-4 py-2 text-sm font-bold transition hover:brightness-115 active:scale-[0.97]"
+              className="accent-tab-active inline-flex flex-1 items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-bold transition hover:brightness-115 active:scale-[0.97] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
               title="Spin a random anime from your Unranked Pool"
             >
-              <span className="kinetic-unskew inline-flex items-center gap-2">
-                <Dices className="h-4 w-4" />
-                Roulette
+              <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                <Dices className="h-4 w-4 shrink-0" />
+                <span>Roulette</span>
               </span>
             </button>
           )}
           {mode === 'anilist_score' && !readOnly && (
             <button
               onClick={onAutoArrangeByScore}
-              className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-4 py-2 text-sm font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1]"
+              className="inline-flex flex-1 items-center justify-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-2.5 py-2 text-xs font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
+              title="Re-arrange by Score"
             >
-              <span className="kinetic-unskew inline-flex items-center gap-2">
-                <RotateCcw className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
-                Re-arrange by Score
+              <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                <RotateCcw className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+                <span className="sm:hidden">Score</span>
+                <span className="hidden sm:inline">Re-arrange by Score</span>
               </span>
             </button>
           )}
@@ -908,20 +959,22 @@ export function TierBoard({
             <>
               <button
                 onClick={onAddTier}
-                className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-4 py-2 text-sm font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1]"
+                className="inline-flex flex-1 items-center justify-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-2.5 py-2 text-xs font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
               >
-                <span className="kinetic-unskew inline-flex items-center gap-2">
-                  <Plus className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
-                  Add Tier
+                <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                  <Plus className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+                  <span className="sm:hidden">Tier</span>
+                  <span className="hidden sm:inline">Add Tier</span>
                 </span>
               </button>
               <button
                 onClick={onOpenImport}
-                className="btn-silver kinetic-skew inline-flex items-center rounded-lg px-4 py-2 text-sm font-extrabold transition"
+                className="btn-silver inline-flex flex-1 items-center justify-center rounded-lg px-2.5 py-2 text-xs font-extrabold transition sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
               >
-                <span className="kinetic-unskew inline-flex items-center gap-2">
-                  <Download className="h-4 w-4" />
-                  Import AniList
+                <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                  <Download className="h-4 w-4 shrink-0" />
+                  <span className="sm:hidden">Import</span>
+                  <span className="hidden sm:inline">Import AniList</span>
                 </span>
               </button>
             </>
@@ -949,39 +1002,49 @@ export function TierBoard({
           data-board-dragging={activeId ? 'true' : undefined}
           className="flex flex-col gap-5 xl:flex-row xl:items-start"
         >
-          {/* Tier Rows — Stark Manga Panel */}
-          <div className="manga-panel silver-top-hairline min-w-0 flex-1 overflow-hidden rounded-xl">
+          {/* Tier Rows — Stark Manga Panel (overflow-x-clip keeps sticky mobile tier labels working) */}
+          <div className="manga-panel silver-top-hairline min-w-0 flex-1 overflow-x-clip rounded-xl">
             {tiers.map((tier, index) => {
               const tierItems = itemsByContainer.get(tier.id) ?? [];
               const kanjiMark = getTierKanji(tier.label, index);
               const displayColor =
                 previewTierColor?.tierId === tier.id ? previewTierColor.color : tier.color;
               const darkPlaque = isDarkHexColor(displayColor);
+              const isFirst = index === 0;
+              const isLast = index === tiers.length - 1;
               return (
                 <div
                   key={tier.id}
                   data-tier-row={tier.id}
                   className="flex border-b-2 border-white/[0.08] last:border-b-0"
                 >
-                  {/* Bold Edo Woodblock Tier Plaque */}
+                  {/* Bold Edo Woodblock Tier Plaque — narrow & top-pinned on mobile */}
                   <div
-                    className={`tier-plaque relative flex w-24 shrink-0 flex-col items-center justify-center overflow-hidden p-2 text-center sm:w-32 ${
-                      index === 0 && dropFx?.kind === 'top' ? 's-plaque-celebrate' : ''
+                    className={`tier-plaque relative flex w-12 shrink-0 flex-col items-center justify-start px-1 py-2 text-center sm:w-32 sm:justify-center sm:p-2 ${
+                      isFirst ? 'rounded-tl-[10px]' : ''
+                    } ${isLast ? 'rounded-bl-[10px]' : ''} ${
+                      isFirst && dropFx?.kind === 'top' ? 's-plaque-celebrate' : ''
                     }`}
                     style={{ backgroundColor: displayColor }}
                   >
-                    <div className="tier-lacquer-grain pointer-events-none absolute inset-0" />
-                    {/* Giant ghosted brush-calligraphy kanji stamp behind the tier label */}
-                    <span
-                      aria-hidden="true"
-                      style={{ fontFamily: 'var(--font-brush-jp)' }}
-                      className={`pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 text-[84px] leading-none font-bold select-none sm:text-[104px] ${
-                        darkPlaque ? 'text-white/[0.16]' : 'text-black/[0.14]'
-                      }`}
+                    <div
+                      className={`pointer-events-none absolute inset-0 overflow-hidden ${
+                        isFirst ? 'rounded-tl-[10px]' : ''
+                      } ${isLast ? 'rounded-bl-[10px]' : ''}`}
                     >
-                      {kanjiMark}
-                    </span>
-                    <div className="relative z-10 flex w-full flex-col items-center">
+                      <div className="tier-lacquer-grain absolute inset-0" />
+                      {/* Giant ghosted brush-calligraphy kanji stamp behind the tier label */}
+                      <span
+                        aria-hidden="true"
+                        style={{ fontFamily: 'var(--font-brush-jp)' }}
+                        className={`absolute top-[64%] left-1/2 -translate-x-1/2 -translate-y-1/2 text-[38px] leading-none font-bold select-none sm:top-1/2 sm:text-[104px] ${
+                          darkPlaque ? 'text-white/[0.16]' : 'text-black/[0.14]'
+                        }`}
+                      >
+                        {kanjiMark}
+                      </span>
+                    </div>
+                    <div className="relative z-10 flex w-full flex-col items-center max-sm:sticky max-sm:top-3">
                       {readOnly ? (
                         <span
                           style={{ fontFamily: 'var(--font-display)' }}
@@ -989,8 +1052,8 @@ export function TierBoard({
                             darkPlaque ? 'text-white' : 'text-zinc-950'
                           } ${
                             tier.label.trim().length <= 3
-                              ? 'text-3xl sm:text-4xl'
-                              : 'text-sm sm:text-lg'
+                              ? 'text-xl sm:text-4xl'
+                              : 'text-[11px] sm:text-lg'
                           }`}
                         >
                           {tier.label}
@@ -1003,11 +1066,15 @@ export function TierBoard({
                         />
                       )}
                       <span
-                        className={`mt-1 text-[13px] font-extrabold tracking-tight tabular-nums ${
+                        className={`text-[11px] leading-none font-extrabold tracking-tight tabular-nums sm:mt-1 sm:text-[13px] ${
                           darkPlaque ? 'text-white/85' : 'text-zinc-950/85'
                         }`}
                       >
-                        {tierItems.length} {tierItems.length === 1 ? 'show' : 'shows'}
+                        <span>{tierItems.length}</span>
+                        <span className="hidden sm:inline">
+                          {' '}
+                          {tierItems.length === 1 ? 'show' : 'shows'}
+                        </span>
                       </span>
                     </div>
                   </div>
@@ -1023,7 +1090,7 @@ export function TierBoard({
                       isDropTarget={Boolean(
                         activeId &&
                           hoveredContainer === tier.id &&
-                          dragOriginContainerRef.current !== tier.id,
+                          dragOriginContainer !== tier.id,
                       )}
                       emptyLabel={
                         mode === 'anilist_score' && tier.score_min !== null
@@ -1048,56 +1115,125 @@ export function TierBoard({
                     </DroppableRowContainer>
                   </SortableContext>
 
-                  {/* Row Controls */}
+                  {/* Row Controls — single "⋯" menu on mobile, vertical rail on desktop */}
                   {!readOnly && (
-                    <div className="relative flex w-10 shrink-0 flex-col items-center justify-center gap-1 border-l border-white/[0.06] bg-[#080a10]/65 py-1.5">
-                      <button
-                        onClick={() => onReorderTier(tier.id, 'up')}
-                        disabled={index === 0}
-                        className="rounded-md p-1 text-slate-500 transition hover:bg-white/[0.07] hover:text-slate-100 disabled:opacity-25"
-                        title="Move tier up"
-                      >
-                        <ArrowUp className="h-3.5 w-3.5" />
-                      </button>
+                    <div
+                      data-tier-row-menu
+                      className="relative flex w-7 shrink-0 flex-col items-center justify-start border-l border-white/[0.06] bg-[#080a10]/65 py-1.5 sm:w-10 sm:justify-center sm:gap-1"
+                    >
+                      {/* Mobile overflow trigger */}
                       <button
                         type="button"
-                        onClick={(e) => {
-                          if (colorMenuTierId === tier.id) {
-                            setColorMenuTierId(null);
-                            setColorAnchorEl(null);
-                            setPreviewTierColor(null);
-                          } else {
-                            setColorMenuTierId(tier.id);
-                            setColorAnchorEl(e.currentTarget);
-                            setPreviewTierColor(null);
-                          }
-                        }}
-                        className={`rounded-md p-1 transition hover:bg-white/[0.07] hover:text-white ${
-                          colorMenuTierId === tier.id
-                            ? 'bg-white/[0.1] text-white'
-                            : 'text-slate-500'
-                        }`}
-                        title="Change tier color"
-                        aria-label={`Change color for tier ${tier.label}`}
-                        aria-expanded={colorMenuTierId === tier.id}
+                        onClick={() =>
+                          setRowMenuTierId((cur) => (cur === tier.id ? null : tier.id))
+                        }
+                        aria-label={`Tier ${tier.label} actions`}
+                        aria-expanded={rowMenuTierId === tier.id}
+                        className="rounded-md p-1 text-slate-400 transition hover:bg-white/[0.08] hover:text-white sm:hidden"
                       >
-                        <Palette className="h-3.5 w-3.5" />
+                        <MoreVertical className="h-4 w-4" />
                       </button>
-                      <button
-                        onClick={() => onReorderTier(tier.id, 'down')}
-                        disabled={index === tiers.length - 1}
-                        className="rounded-md p-1 text-slate-500 transition hover:bg-white/[0.07] hover:text-slate-100 disabled:opacity-25"
-                        title="Move tier down"
-                      >
-                        <ArrowDown className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => onDeleteTier(tier.id)}
-                        className="rounded-md p-1 text-slate-500/80 transition hover:bg-rose-500/15 hover:text-rose-400"
-                        title="Delete tier"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+
+                      {rowMenuTierId === tier.id && (
+                        <div className="manga-panel silver-top-hairline absolute top-8 right-1 z-40 w-40 rounded-xl p-1 shadow-2xl sm:hidden">
+                          <button
+                            type="button"
+                            disabled={index === 0}
+                            onClick={() => {
+                              setRowMenuTierId(null);
+                              onReorderTier(tier.id, 'up');
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/[0.07] disabled:opacity-35"
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" /> Move up
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              const anchor = e.currentTarget.closest('[data-tier-row-menu]') as HTMLElement | null;
+                              setRowMenuTierId(null);
+                              setColorMenuTierId(tier.id);
+                              setColorAnchorEl(anchor ?? e.currentTarget);
+                              setPreviewTierColor(null);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/[0.07]"
+                          >
+                            <Palette className="h-3.5 w-3.5" /> Change color
+                          </button>
+                          <button
+                            type="button"
+                            disabled={index === tiers.length - 1}
+                            onClick={() => {
+                              setRowMenuTierId(null);
+                              onReorderTier(tier.id, 'down');
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-white/[0.07] disabled:opacity-35"
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" /> Move down
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRowMenuTierId(null);
+                              onDeleteTier(tier.id);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-rose-300 hover:bg-rose-500/12"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete tier
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Desktop full vertical controls */}
+                      <div className="hidden flex-col items-center gap-1 sm:flex">
+                        <button
+                          onClick={() => onReorderTier(tier.id, 'up')}
+                          disabled={index === 0}
+                          className="rounded-md p-1 text-slate-500 transition hover:bg-white/[0.07] hover:text-slate-100 disabled:opacity-25"
+                          title="Move tier up"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            if (colorMenuTierId === tier.id) {
+                              setColorMenuTierId(null);
+                              setColorAnchorEl(null);
+                              setPreviewTierColor(null);
+                            } else {
+                              setColorMenuTierId(tier.id);
+                              setColorAnchorEl(e.currentTarget);
+                              setPreviewTierColor(null);
+                            }
+                          }}
+                          className={`rounded-md p-1 transition hover:bg-white/[0.07] hover:text-white ${
+                            colorMenuTierId === tier.id
+                              ? 'bg-white/[0.1] text-white'
+                              : 'text-slate-500'
+                          }`}
+                          title="Change tier color"
+                          aria-label={`Change color for tier ${tier.label}`}
+                          aria-expanded={colorMenuTierId === tier.id}
+                        >
+                          <Palette className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => onReorderTier(tier.id, 'down')}
+                          disabled={index === tiers.length - 1}
+                          className="rounded-md p-1 text-slate-500 transition hover:bg-white/[0.07] hover:text-slate-100 disabled:opacity-25"
+                          title="Move tier down"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() => onDeleteTier(tier.id)}
+                          className="rounded-md p-1 text-slate-500/80 transition hover:bg-rose-500/15 hover:text-rose-400"
+                          title="Delete tier"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1215,10 +1351,11 @@ export function TierBoard({
               >
                 <DroppableRowContainer
                   id={UNRANKED_ID}
+                  asGrid
                   isDropTarget={Boolean(
                     activeId &&
                       hoveredContainer === UNRANKED_ID &&
-                      dragOriginContainerRef.current !== UNRANKED_ID,
+                      dragOriginContainer !== UNRANKED_ID,
                   )}
                   emptyLabel={
                     unrankedQuery
@@ -1235,6 +1372,7 @@ export function TierBoard({
                       readOnly={readOnly}
                       showScore={mode === 'anilist_score'}
                       dropFx={dropFx?.id === item.id ? dropFx : null}
+                      fillWidth
                     />
                   ))}
                 </DroppableRowContainer>

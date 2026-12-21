@@ -29,14 +29,20 @@ export function ImportModal({
   const [status, setStatus] = useState<string>('completed');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [prevSyncKey, setPrevSyncKey] = useState(
+    `${isOpen}:${defaultUsername ?? ''}:${profile?.anilist_username ?? ''}`,
+  );
 
   // Sync suggested username & clear stale error whenever the modal opens or defaults change
-  useEffect(() => {
-    if (!isOpen) return;
-    setError(null);
-    const suggested = defaultUsername ?? profile?.anilist_username ?? '';
-    setUsername((prev) => prev || suggested);
-  }, [isOpen, defaultUsername, profile?.anilist_username]);
+  const syncKey = `${isOpen}:${defaultUsername ?? ''}:${profile?.anilist_username ?? ''}`;
+  if (prevSyncKey !== syncKey) {
+    setPrevSyncKey(syncKey);
+    if (isOpen) {
+      setError(null);
+      const suggested = defaultUsername ?? profile?.anilist_username ?? '';
+      if (!username && suggested) setUsername(suggested);
+    }
+  }
 
   // Close on Escape
   useEffect(() => {

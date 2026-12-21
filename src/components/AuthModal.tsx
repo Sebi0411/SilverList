@@ -17,10 +17,15 @@ interface AuthModalProps {
 export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<'google' | 'anilist' | null>(null);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) setError(null);
+  }
 
   useEffect(() => {
     if (!isOpen) return;
-    setError(null);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };

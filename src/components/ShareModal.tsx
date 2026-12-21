@@ -65,42 +65,39 @@ export function ShareModal({
   const [loadingShareCode, setLoadingShareCode] = useState(false);
   const [shareCodeError, setShareCodeError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const listId = list?.id ?? null;
+  const localShareCode = list?.share_code ?? null;
+  const shouldFetchShareCode = Boolean(isOpen && listId && isCloud && isOwner && isSupabaseConfigured);
+
+  const shareSyncKey = `${isOpen}:${listId ?? ''}:${isCloud}:${isOwner}:${readOnly}:${localShareCode ?? ''}:${shareCodeFromUrl ?? ''}`;
+  const [prevShareSyncKey, setPrevShareSyncKey] = useState('');
+  if (prevShareSyncKey !== shareSyncKey) {
+    setPrevShareSyncKey(shareSyncKey);
     setConfirmingReset(false);
     setStatusMsg(null);
     setShareCodeError(null);
-  }, [isOpen, list?.id]);
-
-  useEffect(() => {
-    if (!isOpen || !list) {
+    if (!isOpen || !listId) {
       setShareCode(null);
       setLoadingShareCode(false);
-      return;
-    }
-
-    if (!isCloud) {
-      setShareCode(list.share_code ?? null);
+    } else if (!isCloud) {
+      setShareCode(localShareCode);
       setLoadingShareCode(false);
-      return;
-    }
-
-    if (!isOwner) {
-      // Only echo back the code a guest already arrived with (never fetch it for viewers or non-link editors).
+    } else if (!isOwner) {
       setShareCode(!readOnly && shareCodeFromUrl ? shareCodeFromUrl : null);
       setLoadingShareCode(false);
-      return;
-    }
-
-    if (!isSupabaseConfigured) {
+    } else if (!isSupabaseConfigured) {
       setShareCode(null);
       setLoadingShareCode(false);
-      return;
+    } else {
+      setLoadingShareCode(true);
     }
+  }
+
+  useEffect(() => {
+    if (!shouldFetchShareCode || !listId) return;
 
     let cancelled = false;
-    setLoadingShareCode(true);
-    setShareCodeError(null);
-    fetchShareCode(list.id, true)
+    fetchShareCode(listId, true)
       .then((code) => {
         if (!cancelled) setShareCode(code);
       })
@@ -117,7 +114,7 @@ export function ShareModal({
     return () => {
       cancelled = true;
     };
-  }, [isOpen, list?.id, list?.share_code, isCloud, isOwner, readOnly, shareCodeFromUrl]);
+  }, [shouldFetchShareCode, listId]);
 
   useEffect(() => {
     if (!isOpen) return;

@@ -127,8 +127,8 @@ function renderPosterCanvas(
     // Aspect-preserving full-bleed cover crop ("object-fit: cover")
     const imgRatio = coverImage.naturalWidth / coverImage.naturalHeight;
     const canvasRatio = w / h;
-    let drawW = w;
-    let drawH = h;
+    let drawW: number;
+    let drawH: number;
     let offsetX = 0;
     let offsetY = 0;
 
@@ -350,17 +350,30 @@ export default function CurtainCallModal({
 
   // Refs synced into the Three.js rAF loop so the WebGL scene never restarts on UI changes
   const focusedIdxRef = useRef<number | null>(null);
-  focusedIdxRef.current = focusedIndex;
   const activeTierKeyRef = useRef<string | null>(null);
-  activeTierKeyRef.current = activeTierKey;
   const autoTourRef = useRef(false);
-  autoTourRef.current = autoTour;
   const yatoRef = useRef(yatoMode);
-  yatoRef.current = yatoMode;
   const mutedRef = useRef(muted);
-  mutedRef.current = muted;
   const curtainPhaseRef = useRef<CurtainPhase>(curtainPhase);
-  curtainPhaseRef.current = curtainPhase;
+
+  useEffect(() => {
+    focusedIdxRef.current = focusedIndex;
+  }, [focusedIndex]);
+  useEffect(() => {
+    activeTierKeyRef.current = activeTierKey;
+  }, [activeTierKey]);
+  useEffect(() => {
+    autoTourRef.current = autoTour;
+  }, [autoTour]);
+  useEffect(() => {
+    yatoRef.current = yatoMode;
+  }, [yatoMode]);
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+  useEffect(() => {
+    curtainPhaseRef.current = curtainPhase;
+  }, [curtainPhase]);
 
   // Build ordered showcase list based on selected filter
   const entries = useMemo<ShowcaseEntry[]>(() => {
@@ -569,18 +582,19 @@ export default function CurtainCallModal({
     }, 760);
   }, [onClose]);
 
-  // Reset focus & tier jump cleanly when filter changes
-  useEffect(() => {
-    setFocusedIndex(null);
-    setActiveTierKey(null);
-  }, [filter]);
+  const [prevIsOpen, setPrevIsOpen] = useState(isOpen);
+  if (prevIsOpen !== isOpen) {
+    setPrevIsOpen(isOpen);
+    if (isOpen) {
+      setCurtainPhase('opening');
+      setFocusedIndex(null);
+      setAutoTour(false);
+    }
+  }
 
   // Silver-mode opening curtain choreography + Kabuki clack + ambient koto score
   useEffect(() => {
     if (!isOpen) return;
-    setCurtainPhase('opening');
-    setFocusedIndex(null);
-    setAutoTour(false);
 
     if (!mutedRef.current) {
       playKabukiCurtainClack();
@@ -621,7 +635,6 @@ export default function CurtainCallModal({
   // Auto-Cinema Shrine tour timer
   useEffect(() => {
     if (!isOpen || !autoTour || entries.length === 0) return;
-    setFocusedIndex((prev) => (prev === null ? 0 : prev));
     const interval = window.setInterval(() => {
       setFocusedIndex((prev) => {
         if (prev === null) return 0;
@@ -636,20 +649,26 @@ export default function CurtainCallModal({
     return () => window.clearInterval(interval);
   }, [isOpen, autoTour, entries.length]);
 
+  const focusedAniListId = focusedEntry?.item.anilist_id ?? null;
+  const [prevFocusedAniListId, setPrevFocusedAniListId] = useState<number | null>(focusedAniListId);
+  if (prevFocusedAniListId !== focusedAniListId) {
+    setPrevFocusedAniListId(focusedAniListId);
+    setLiveDetails(null);
+  }
+
   // Fetch live AniList details when focusing a 3D anime monolith
   useEffect(() => {
-    setLiveDetails(null);
-    if (!focusedEntry || !focusedEntry.item.anilist_id || focusedEntry.item.anilist_id <= 0) {
+    if (!focusedAniListId || focusedAniListId <= 0) {
       return;
     }
     const ctrl = new AbortController();
-    fetchAniListMediaDetails(focusedEntry.item.anilist_id, ctrl.signal)
+    fetchAniListMediaDetails(focusedAniListId, ctrl.signal)
       .then((d) => {
         if (!ctrl.signal.aborted) setLiveDetails(d);
       })
       .catch(() => {});
     return () => ctrl.abort();
-  }, [focusedEntry]);
+  }, [focusedAniListId]);
 
   // Keyboard navigation (Escape triggers Yato closing curtain, Left/Right arrows, Space for overview)
   useEffect(() => {
@@ -1624,6 +1643,8 @@ export default function CurtainCallModal({
                 type="button"
                 onClick={() => {
                   setAutoTour(false);
+                  setFocusedIndex(null);
+                  setActiveTierKey(null);
                   setFilter(tab.id);
                 }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${

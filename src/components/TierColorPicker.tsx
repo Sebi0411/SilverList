@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { createPortal } from 'react-dom';
 import { Check, Pipette, X } from 'lucide-react';
 import { TIER_COLOR_PRESETS } from '../lib/sampleData';
+import { isDarkHexColor, normalizeHex } from '../lib/colorUtils';
 
 const CURATED_SWATCHES = [
   ...TIER_COLOR_PRESETS,
@@ -24,31 +25,6 @@ interface HsvColor {
 
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n));
-}
-
-export function isDarkHexColor(hex: string): boolean {
-  const clean = normalizeHex(hex);
-  if (!clean) return false;
-  const r = parseInt(clean.slice(1, 3), 16);
-  const g = parseInt(clean.slice(3, 5), 16);
-  const b = parseInt(clean.slice(5, 7), 16);
-  const yiq = (r * 299 + g * 587 + b * 114) / 255000;
-  return yiq < 0.42;
-}
-
-function normalizeHex(input: string): string | null {
-  const trimmed = input.trim().replace(/^#/, '');
-  if (/^[0-9a-fA-F]{6}$/.test(trimmed)) {
-    return `#${trimmed.toLowerCase()}`;
-  }
-  if (/^[0-9a-fA-F]{3}$/.test(trimmed)) {
-    const expanded = trimmed
-      .split('')
-      .map((c) => c + c)
-      .join('');
-    return `#${expanded.toLowerCase()}`;
-  }
-  return null;
 }
 
 function hexToHsv(hex: string): HsvColor {
@@ -81,9 +57,9 @@ function hsvToHex({ h, s, v }: HsvColor): string {
   const x = c * (1 - Math.abs((hh % 2) - 1));
   const m = vn - c;
 
-  let r = 0;
-  let g = 0;
-  let b = 0;
+  let r: number;
+  let g: number;
+  let b: number;
   if (hh < 1) [r, g, b] = [c, x, 0];
   else if (hh < 2) [r, g, b] = [x, c, 0];
   else if (hh < 3) [r, g, b] = [0, c, x];
@@ -117,6 +93,7 @@ export function TierColorPicker({
 }: TierColorPickerProps) {
   const [hsv, setHsv] = useState<HsvColor>(() => hexToHsv(color));
   const [hexDraft, setHexDraft] = useState<string>(() => (normalizeHex(color) ?? color).toUpperCase());
+  const [prevColorProp, setPrevColorProp] = useState<string>(color);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -126,17 +103,20 @@ export function TierColorPicker({
   const draggingRef = useRef<'sv' | 'hue' | null>(null);
 
   const currentHex = hsvToHex(hsv);
-  latestHexRef.current = currentHex;
 
   // Sync if color prop changes externally (e.g. switching to another tier)
-  useEffect(() => {
+  if (prevColorProp !== color) {
+    setPrevColorProp(color);
     const clean = normalizeHex(color);
-    if (clean && clean !== latestHexRef.current) {
+    if (clean && clean !== currentHex) {
       setHsv(hexToHsv(clean));
       setHexDraft(clean.toUpperCase());
-      latestHexRef.current = clean;
     }
-  }, [color]);
+  }
+
+  useEffect(() => {
+    latestHexRef.current = currentHex;
+  }, [currentHex]);
 
   // Position popover neatly to the left of the anchor button, clamped inside viewport
   const updatePosition = useCallback(() => {

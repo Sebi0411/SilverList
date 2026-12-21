@@ -11,7 +11,10 @@ export function useAuth({ showToast }: UseAuthOptions) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const profileIdRef = useRef<string | null>(null);
-  profileIdRef.current = profile?.id ?? null;
+
+  useEffect(() => {
+    profileIdRef.current = profile?.id ?? null;
+  }, [profile?.id]);
 
   const loadProfile = useCallback(
     async (

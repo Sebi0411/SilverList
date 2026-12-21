@@ -155,7 +155,9 @@ export function App() {
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const itemsRef = useRef<TierItem[]>(items);
-  itemsRef.current = items;
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [linkAniListOnly, setLinkAniListOnly] = useState(false);
@@ -289,13 +291,16 @@ export function App() {
         }
       }
     },
-    [showToast],
+    [showToast, profileIdRef],
   );
 
   // Reset inline delete-list confirmation when switching lists or after a short timeout.
-  useEffect(() => {
+  const [prevActiveListId, setPrevActiveListId] = useState<string | null>(activeList?.id ?? null);
+  const currentActiveListId = activeList?.id ?? null;
+  if (prevActiveListId !== currentActiveListId) {
+    setPrevActiveListId(currentActiveListId);
     setConfirmDeleteListId(null);
-  }, [activeList?.id]);
+  }
 
   useEffect(() => {
     if (!confirmDeleteListId) return;
@@ -1221,135 +1226,123 @@ export function App() {
                 readOnly={readOnly}
               />
             </m.div>
-          ) : (() => {
-            const modeLists = lists.filter((l) => l.mode === activeMode);
-
-            if (listLoadError) {
-              return (
-                <m.div
-                  key="tab-unavailable"
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
-                >
-                  <AlertTriangle className="mb-3 h-7 w-7 text-amber-400" />
-                  <h2
-                    style={{ fontFamily: 'var(--font-display)' }}
-                    className="text-xl font-black uppercase text-slate-100"
-                  >
-                    List unavailable
-                  </h2>
-                  <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError}</p>
-                  <div className="mt-5 flex flex-wrap justify-center gap-2">
-                    {parseHashRoute().listId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const route = parseHashRoute();
-                          if (route.listId) void openList(route.listId, route.shareCode);
-                        }}
-                        className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
-                      >
-                        Try again
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleCreateList(activeMode)}
-                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                    >
-                      {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
-                    </button>
-                  </div>
-                </m.div>
-              );
-            }
-
-            if (modeLists.length > 0) {
-              return (
-                <m.div
-                  key="tab-select"
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
-                >
-                  <h2
-                    style={{ fontFamily: 'var(--font-display)' }}
-                    className="text-xl font-black uppercase text-slate-100"
-                  >
-                    Select a tier list
-                  </h2>
-                  <p className="mt-1 max-w-sm text-sm text-slate-400">
-                    Pick one of your tier lists from the bar above, or start a fresh one.
-                  </p>
-                  <div className="mt-5 flex flex-wrap justify-center gap-2">
-                    {parseHashRoute().listId && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const route = parseHashRoute();
-                          if (route.listId) void openList(route.listId, route.shareCode);
-                        }}
-                        className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
-                      >
-                        Try again
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleCreateList(activeMode)}
-                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                    >
-                      {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
-                    </button>
-                  </div>
-                </m.div>
-              );
-            }
-
-            return (
-              <m.div
-                key="tab-empty"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0 }}
-                className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed py-24 text-center"
+          ) : listLoadError ? (
+            <m.div
+              key="tab-unavailable"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
+            >
+              <AlertTriangle className="mb-3 h-7 w-7 text-amber-400" />
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-xl font-black uppercase text-slate-100"
               >
-                <h2
-                  style={{ fontFamily: 'var(--font-display)' }}
-                  className="text-xl font-black uppercase text-slate-100"
+                List unavailable
+              </h2>
+              <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError}</p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {parseHashRoute().listId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const route = parseHashRoute();
+                      if (route.listId) void openList(route.listId, route.shareCode);
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
+                  >
+                    Try again
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleCreateList(activeMode)}
+                  className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
                 >
-                  {activeMode === 'anilist_score'
-                    ? 'No auto-score tier lists yet'
-                    : 'No manual tier lists yet'}
-                </h2>
-                <p className="mt-1 max-w-sm text-sm text-slate-400">
-                  {activeMode === 'anilist_score'
-                    ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
-                    : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
-                </p>
-                <div className="mt-5 flex flex-wrap justify-center gap-2">
-                  {activeMode === 'manual' ? (
-                    <button
-                      onClick={() => handleCreateList('manual')}
-                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                    >
-                      New Manual Tier List
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleCreateList('anilist_score')}
-                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                    >
-                      New Auto-Score Tier List
-                    </button>
-                  )}
-                </div>
-              </m.div>
-            );
-          })()}
+                  {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
+                </button>
+              </div>
+            </m.div>
+          ) : lists.some((l) => l.mode === activeMode) ? (
+            <m.div
+              key="tab-select"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
+            >
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-xl font-black uppercase text-slate-100"
+              >
+                Select a tier list
+              </h2>
+              <p className="mt-1 max-w-sm text-sm text-slate-400">
+                Pick one of your tier lists from the bar above, or start a fresh one.
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {parseHashRoute().listId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const route = parseHashRoute();
+                      if (route.listId) void openList(route.listId, route.shareCode);
+                    }}
+                    className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
+                  >
+                    Try again
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleCreateList(activeMode)}
+                  className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                >
+                  {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
+                </button>
+              </div>
+            </m.div>
+          ) : (
+            <m.div
+              key="tab-empty"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0 }}
+              className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed py-24 text-center"
+            >
+              <h2
+                style={{ fontFamily: 'var(--font-display)' }}
+                className="text-xl font-black uppercase text-slate-100"
+              >
+                {activeMode === 'anilist_score'
+                  ? 'No auto-score tier lists yet'
+                  : 'No manual tier lists yet'}
+              </h2>
+              <p className="mt-1 max-w-sm text-sm text-slate-400">
+                {activeMode === 'anilist_score'
+                  ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
+                  : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
+              </p>
+              <div className="mt-5 flex flex-wrap justify-center gap-2">
+                {activeMode === 'manual' ? (
+                  <button
+                    onClick={() => handleCreateList('manual')}
+                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                  >
+                    New Manual Tier List
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => handleCreateList('anilist_score')}
+                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                  >
+                    New Auto-Score Tier List
+                  </button>
+                )}
+              </div>
+            </m.div>
+          )}
         </AnimatePresence>
       </main>
 

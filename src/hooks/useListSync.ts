@@ -5,6 +5,7 @@ import { getSupabase } from '../lib/supabase';
 import { generateLocalId } from '../lib/sampleData';
 
 const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
+const EMPTY_MEMBERS: PresenceMember[] = [];
 
 interface UseListSyncOptions {
   isCloud: boolean;
@@ -30,12 +31,12 @@ export function useListSync({
   const [presenceMembers, setPresenceMembers] = useState<PresenceMember[]>([]);
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const guestColorRef = useRef<string>(
-    PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
-  );
+  const guestColorRef = useRef<string | null>(null);
 
   const callbacksRef = useRef({ onRemoteListPatch, onRemoteTiers, onRemoteItems });
-  callbacksRef.current = { onRemoteListPatch, onRemoteTiers, onRemoteItems };
+  useEffect(() => {
+    callbacksRef.current = { onRemoteListPatch, onRemoteTiers, onRemoteItems };
+  }, [onRemoteListPatch, onRemoteTiers, onRemoteItems]);
 
   const presenceUserId = profile?.id ?? null;
   const presenceDisplayName = profile?.display_name ?? profile?.anilist_username ?? 'Guest';
@@ -43,12 +44,16 @@ export function useListSync({
 
   useEffect(() => {
     if (!isCloud || !activeListId) {
-      setPresenceMembers([]);
       return;
     }
 
     const supabase = getSupabase();
     if (!supabase) return;
+
+    if (!guestColorRef.current) {
+      guestColorRef.current = PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)];
+    }
+    const memberColor = guestColorRef.current;
 
     const channel = supabase.channel(`silverlist:${activeListId}`, {
       config: { presence: { key: clientIdRef.current } },
@@ -86,7 +91,7 @@ export function useListSync({
             name: presenceDisplayName,
             avatarUrl: presenceAvatarUrl,
             isGuest: !presenceUserId,
-            color: guestColorRef.current,
+            color: memberColor,
           });
         }
       });
@@ -101,5 +106,8 @@ export function useListSync({
     void channelRef.current?.send({ type: 'broadcast', event: 'changed', payload: {} });
   }, []);
 
-  return { presenceMembers, notifyPeers };
+  return {
+    presenceMembers: isCloud && activeListId ? presenceMembers : EMPTY_MEMBERS,
+    notifyPeers,
+  };
 }

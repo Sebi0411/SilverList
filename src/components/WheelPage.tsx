@@ -203,20 +203,6 @@ export function WheelPage({
     return readStored<WheelEntry[]>(WHEEL_ENTRIES_KEY, DEFAULT_WHEEL_ENTRIES);
   });
 
-  // Load shared wheel links arriving while already on the Wheel tab without overwriting localStorage.
-  useEffect(() => {
-    const onHashChange = () => {
-      const shared = parseSharedEntriesFromHash();
-      if (shared && shared.length > 0) {
-        setEntries(shared);
-        setEliminatedEntries([]);
-        setIsViewingSharedWheel(true);
-      }
-    };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
-
   const handleSaveSharedWheel = () => {
     try {
       localStorage.setItem(WHEEL_ENTRIES_KEY, JSON.stringify(entries));
@@ -285,6 +271,20 @@ export function WheelPage({
     () => readStored<{ entry: WheelEntry; kind: 'winner' | 'eliminated' }[]>(WHEEL_HISTORY_KEY, []).slice(0, 5),
   );
   const [eliminatedEntries, setEliminatedEntries] = useState<WheelEntry[]>([]);
+
+  // Load shared wheel links arriving while already on the Wheel tab without overwriting localStorage.
+  useEffect(() => {
+    const onHashChange = () => {
+      const shared = parseSharedEntriesFromHash();
+      if (shared && shared.length > 0) {
+        setEntries(shared);
+        setEliminatedEntries([]);
+        setIsViewingSharedWheel(true);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
   const [isDragOverWheel, setIsDragOverWheel] = useState(false);
   const [draggedAlreadyOnWheel, setDraggedAlreadyOnWheel] = useState(false);
 
@@ -295,37 +295,43 @@ export function WheelPage({
   const animFrameRef = useRef<number | null>(null);
   const pointerTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
-  mutedRef.current = muted;
   const soundStyleRef = useRef<WheelSoundStyle>(soundStyle);
-  soundStyleRef.current = soundStyle;
+
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    soundStyleRef.current = soundStyle;
+  }, [soundStyle]);
 
   // Sync prefilled AniList username once profile loads
-  useEffect(() => {
+  const [prevProfileAniList, setPrevProfileAniList] = useState(profile?.anilist_username ?? '');
+  if (prevProfileAniList !== (profile?.anilist_username ?? '')) {
+    setPrevProfileAniList(profile?.anilist_username ?? '');
     if (!ptwUsername && profile?.anilist_username) {
       setPtwUsername(profile.anilist_username);
     }
-  }, [profile?.anilist_username, ptwUsername]);
+  }
 
   // Keep selected tier-list target valid as lists load or change
-  useEffect(() => {
-    if (tierLists.length === 0) {
-      setSelectedTargetListId('');
-      return;
+  const effectiveTargetListId = useMemo(() => {
+    if (tierLists.length === 0) return '';
+    if (selectedTargetListId && tierLists.some((l) => l.id === selectedTargetListId)) {
+      return selectedTargetListId;
     }
-    setSelectedTargetListId((prev) => {
-      if (prev && tierLists.some((l) => l.id === prev)) return prev;
-      if (defaultTargetListId && tierLists.some((l) => l.id === defaultTargetListId)) {
-        return defaultTargetListId;
-      }
-      return tierLists[0].id;
-    });
-  }, [tierLists, defaultTargetListId]);
-
-  // Reset per-winner "added" badges when a new result modal opens
-  useEffect(() => {
+    if (defaultTargetListId && tierLists.some((l) => l.id === defaultTargetListId)) {
+      return defaultTargetListId;
+    }
+    return tierLists[0].id;
+  }, [tierLists, selectedTargetListId, defaultTargetListId]);
+  const [prevResultKey, setPrevResultKey] = useState<string>('');
+  const resultKey = `${resultModal?.entry.id ?? ''}:${resultModal?.kind ?? ''}`;
+  if (prevResultKey !== resultKey) {
+    setPrevResultKey(resultKey);
     setAddedToListIds(new Set());
     setAddingMode(null);
-  }, [resultModal?.entry.id, resultModal?.kind]);
+  }
 
   const handleAddWinnerToLists = async (listIds: string[], mode: 'one' | 'all') => {
     if (!resultModal?.entry.anilist_id || listIds.length === 0 || addingMode) return;
@@ -1714,7 +1720,12 @@ export function WheelPage({
                   : 'Spin The Wheel'}
             </button>
             <p className="font-mono text-[11px] text-slate-500">
-              Press <kbd className="rounded border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-slate-300">Space</kbd> or click the center seal
+              <span className="hidden [@media(hover:hover)_and_(pointer:fine)]:inline">
+                Press <kbd className="rounded border border-white/15 bg-white/[0.05] px-1.5 py-0.5 text-slate-300">Space</kbd> or click the center seal
+              </span>
+              <span className="[@media(hover:hover)_and_(pointer:fine)]:hidden">
+                Tap the seal to spin
+              </span>
             </p>
           </div>
         </section>
@@ -1838,7 +1849,7 @@ export function WheelPage({
                     No Plan to Watch anime match &ldquo;{ptwSearch}&rdquo;.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-2.5 p-2.5">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2 p-2 sm:grid-cols-[repeat(auto-fill,minmax(108px,1fr))] sm:gap-2.5 sm:p-2.5">
                     {filteredPtwPool.map((anime) => {
                       const active = isAnimeOnWheel(anime);
                       return (
@@ -1857,7 +1868,7 @@ export function WheelPage({
                               handleToggleAnimeOnWheel(anime);
                             }
                           }}
-                          className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
+                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none ${
                             active ? 'ring-2' : 'border-white/[0.14]'
                           } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
                           style={
@@ -1967,7 +1978,7 @@ export function WheelPage({
                     </p>
                   </div>
                 ) : (
-                  <div className="flex flex-wrap gap-2.5 p-2.5">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(84px,1fr))] gap-2 p-2 sm:grid-cols-[repeat(auto-fill,minmax(108px,1fr))] sm:gap-2.5 sm:p-2.5">
                     {customPicks.map((anime) => {
                       const active = isAnimeOnWheel(anime);
                       return (
@@ -1986,7 +1997,7 @@ export function WheelPage({
                               handleToggleAnimeOnWheel(anime);
                             }
                           }}
-                          className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
+                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none ${
                             active ? 'ring-2' : 'border-white/[0.14]'
                           } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
                           style={
@@ -2417,7 +2428,7 @@ export function WheelPage({
                   </div>
                   <div className="flex items-center gap-1.5">
                     <select
-                      value={selectedTargetListId}
+                      value={effectiveTargetListId}
                       onChange={(e) => setSelectedTargetListId(e.target.value)}
                       disabled={addingMode !== null}
                       className="min-w-0 flex-1 rounded-lg border border-white/12 bg-[#0b101b] px-2.5 py-1.5 text-xs font-medium text-slate-100 outline-none transition focus:border-white/35 disabled:opacity-50"
@@ -2430,18 +2441,18 @@ export function WheelPage({
                     </select>
                     <button
                       type="button"
-                      disabled={addingMode !== null || !selectedTargetListId}
-                      onClick={() => void handleAddWinnerToLists([selectedTargetListId], 'one')}
+                      disabled={addingMode !== null || !effectiveTargetListId}
+                      onClick={() => void handleAddWinnerToLists([effectiveTargetListId], 'one')}
                       className="btn-silver inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50"
                     >
                       {addingMode === 'one' ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : addedToListIds.has(selectedTargetListId) ? (
+                      ) : addedToListIds.has(effectiveTargetListId) ? (
                         <Check className="h-3.5 w-3.5" />
                       ) : (
                         <Plus className="h-3.5 w-3.5" />
                       )}
-                      {addedToListIds.has(selectedTargetListId) ? 'Added' : 'Add'}
+                      {addedToListIds.has(effectiveTargetListId) ? 'Added' : 'Add'}
                     </button>
                   </div>
                 </div>

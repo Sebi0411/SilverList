@@ -77,18 +77,14 @@ export function AniListSearchInput({
   useEffect(() => {
     const trimmed = query.trim();
     if (trimmed.length < 2 || disabled) {
-      setResults([]);
-      setLoading(false);
-      setError(null);
-      setHighlightedIdx(-1);
       return;
     }
 
     const controller = new AbortController();
-    setLoading(true);
-    setError(null);
 
     const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setError(null);
       try {
         const list = await searchAniListAnime(trimmed, controller.signal, 7);
         if (controller.signal.aborted) return;
@@ -244,8 +240,15 @@ export function AniListSearchInput({
             disabled={disabled}
             onFocus={() => setOpen(true)}
             onChange={(e) => {
-              setQuery(e.target.value);
+              const next = e.target.value;
+              setQuery(next);
               setOpen(true);
+              if (next.trim().length < 2) {
+                setResults([]);
+                setLoading(false);
+                setError(null);
+                setHighlightedIdx(-1);
+              }
             }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}

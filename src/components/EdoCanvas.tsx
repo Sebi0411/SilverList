@@ -105,7 +105,9 @@ export function EdoCanvas({ yatoMode }: EdoCanvasProps) {
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fgCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const yatoRef = useRef(yatoMode);
-  yatoRef.current = yatoMode;
+  useEffect(() => {
+    yatoRef.current = yatoMode;
+  }, [yatoMode]);
 
   useEffect(() => {
     const bgCanvas = bgCanvasRef.current;

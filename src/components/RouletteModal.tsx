@@ -3,7 +3,7 @@ import { m } from 'framer-motion';
 import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { HoloCard } from './HoloCard';
-import { isDarkHexColor } from './TierColorPicker';
+import { isDarkHexColor } from '../lib/colorUtils';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import {
   getSelectedWheelSoundStyle,
@@ -93,8 +93,11 @@ export function RouletteModal({
       clearTimers();
       return;
     }
-    spin();
-    return clearTimers;
+    const startTimer = window.setTimeout(spin, 0);
+    return () => {
+      window.clearTimeout(startTimer);
+      clearTimers();
+    };
   }, [isOpen, spin]);
 
   useEffect(() => {
