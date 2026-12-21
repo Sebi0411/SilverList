@@ -39,8 +39,16 @@ import {
   X,
   Dices,
   MoreVertical,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { ListMode, TierItem, TierRow } from '../types';
+import {
+  CARD_SIZE_CLASSES,
+  CARD_SIZE_LABELS,
+  CARD_SIZE_ORDER,
+  WATCH_STATUS_BADGES,
+  type CardSize,
+} from '../lib/cardDisplay';
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
@@ -90,6 +98,12 @@ interface TierBoardProps {
   onAutoArrangeByScore: () => void;
   onOpenImport: () => void;
   onAddAnime?: (anime: AniListSearchResult) => Promise<void> | void;
+  cardSize: CardSize;
+  showScoreBadge: boolean;
+  showStatusBadge: boolean;
+  onChangeCardSize: (size: CardSize) => void;
+  onToggleScoreBadge: () => void;
+  onToggleStatusBadge: () => void;
   readOnly?: boolean;
 }
 
@@ -100,6 +114,8 @@ function AnimeCard({
   onInspect,
   readOnly,
   showScore = true,
+  showStatus = false,
+  cardSize = 'normal',
   accentColor,
   dropFx,
   isTopTier = false,
@@ -112,6 +128,8 @@ function AnimeCard({
   onInspect?: (item: TierItem) => void;
   readOnly?: boolean;
   showScore?: boolean;
+  showStatus?: boolean;
+  cardSize?: CardSize;
   accentColor?: string;
   dropFx?: DropFxState | null;
   isTopTier?: boolean;
@@ -127,6 +145,10 @@ function AnimeCard({
         ? 'card-drop-f-tier'
         : 'card-drop-settle'
     : '';
+  const statusBadge =
+    showStatus && item.watch_status
+      ? WATCH_STATUS_BADGES[item.watch_status.toLowerCase()]
+      : undefined;
 
   const cardInner = (
     <div
@@ -134,7 +156,7 @@ function AnimeCard({
       className={`group anime-card-frame relative shrink-0 overflow-hidden rounded-xl border-2 bg-[#0d111b] ${
         fillWidth
           ? 'aspect-[112/154] w-full'
-          : 'h-[104px] w-[74px] sm:h-[154px] sm:w-[112px]'
+          : CARD_SIZE_CLASSES[cardSize].fixed
       } ${dropAnimClass} ${
         overlay
           ? 'scale-105 rotate-2 border-white/90 ring-2'
@@ -171,11 +193,22 @@ function AnimeCard({
         </div>
       )}
 
-      {/* Score badge (always shown in auto-score mode; hidden by default in manual mode) */}
+      {/* Score badge (toggleable in Display menu) */}
       {showScore && item.user_score > 0 && (
         <div className="absolute top-1.5 left-1.5 flex items-center gap-0.5 rounded-md border border-amber-300/35 bg-[#05070c]/92 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300">
           <Star className="h-2.5 w-2.5 fill-amber-400 text-amber-400" />
           {item.user_score}
+        </div>
+      )}
+
+      {/* Watch status badge (toggleable in Display menu; hidden on hover when delete button shows) */}
+      {statusBadge && (
+        <div
+          className={`pointer-events-none absolute top-1.5 right-1.5 rounded border px-1 py-0.5 font-mono text-[8.5px] leading-none font-extrabold tracking-wide ${statusBadge.className} ${
+            !overlay && !readOnly && onDelete ? 'group-hover:hidden' : ''
+          }`}
+        >
+          {statusBadge.label}
         </div>
       )}
 
@@ -222,6 +255,8 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
   onInspect,
   readOnly,
   showScore,
+  showStatus,
+  cardSize = 'normal',
   accentColor,
   dropFx,
   isTopTier = false,
@@ -233,6 +268,8 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
   onInspect: (item: TierItem) => void;
   readOnly?: boolean;
   showScore: boolean;
+  showStatus: boolean;
+  cardSize?: CardSize;
   accentColor?: string;
   dropFx: DropFxState | null;
   isTopTier?: boolean;
@@ -267,6 +304,8 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
         onInspect={onInspect}
         readOnly={readOnly}
         showScore={showScore}
+        showStatus={showStatus}
+        cardSize={cardSize}
         accentColor={accentColor}
         dropFx={dropFx}
         isTopTier={isTopTier}
@@ -285,6 +324,7 @@ function DroppableRowContainer({
   accentColor,
   isDropTarget = false,
   asGrid = false,
+  cardSize = 'normal',
 }: {
   id: string;
   children: React.ReactNode;
@@ -293,9 +333,11 @@ function DroppableRowContainer({
   accentColor?: string;
   isDropTarget?: boolean;
   asGrid?: boolean;
+  cardSize?: CardSize;
 }) {
   const { setNodeRef } = useDroppable({ id });
   const hasChildren = Array.isArray(children) ? children.length > 0 : Boolean(children);
+  const sizeTokens = CARD_SIZE_CLASSES[cardSize];
 
   const baseGradient = accentColor
     ? `linear-gradient(90deg, color-mix(in srgb, ${accentColor} 16%, transparent) 0%, color-mix(in srgb, ${accentColor} 6.5%, transparent) 42%, color-mix(in srgb, ${accentColor} 1.5%, transparent) 75%, transparent 96%)`
@@ -306,9 +348,9 @@ function DroppableRowContainer({
       ref={setNodeRef}
       className={
         asGrid
-          ? 'grid min-h-[120px] flex-1 grid-cols-[repeat(auto-fill,minmax(84px,1fr))] content-start gap-2 p-2 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:grid-cols-[repeat(auto-fill,minmax(108px,1fr))] sm:gap-2.5 sm:p-2.5'
+          ? `grid min-h-[120px] flex-1 ${sizeTokens.poolGrid} content-start gap-2 p-2 [contain:layout_style] transition-[background-color,box-shadow] duration-200 sm:gap-2.5 sm:p-2.5`
           : `flex flex-1 flex-wrap items-center gap-1.5 p-1.5 [contain:layout_style] transition-[background-color,box-shadow,min-height] duration-200 sm:gap-2.5 sm:p-2.5 ${
-              hasChildren ? 'min-h-[118px] sm:min-h-[174px]' : 'min-h-[76px] sm:min-h-[84px]'
+              hasChildren ? sizeTokens.fullRowMinH : sizeTokens.emptyRowMinH
             }`
       }
       style={{
@@ -388,6 +430,12 @@ export function TierBoard({
   onAutoArrangeByScore,
   onOpenImport,
   onAddAnime,
+  cardSize,
+  showScoreBadge,
+  showStatusBadge,
+  onChangeCardSize,
+  onToggleScoreBadge,
+  onToggleStatusBadge,
   readOnly = false,
 }: TierBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -400,6 +448,26 @@ export function TierBoard({
   const [unrankedSearch, setUnrankedSearch] = useState('');
   const [mobilePoolOpen, setMobilePoolOpen] = useState(false);
   const [rowMenuTierId, setRowMenuTierId] = useState<string | null>(null);
+  const [displayMenuOpen, setDisplayMenuOpen] = useState(false);
+  const displayMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!displayMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (displayMenuRef.current && !displayMenuRef.current.contains(e.target as Node)) {
+        setDisplayMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDisplayMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [displayMenuOpen]);
 
   useEffect(() => {
     if (!rowMenuTierId) return;
@@ -933,6 +1001,105 @@ export function TierBoard({
             <span className="hidden shrink-0 rounded border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 font-mono text-xs font-semibold text-slate-300 sm:inline-flex">
               {filteredItems.length} / {items.length} anime
             </span>
+
+            {/* Display Settings Popover (Card Size + Score/Status Badges) */}
+            <div className="relative shrink-0" ref={displayMenuRef}>
+              <button
+                type="button"
+                onClick={() => setDisplayMenuOpen((o) => !o)}
+                aria-expanded={displayMenuOpen}
+                aria-label="Card display settings"
+                title="Card size & badges"
+                className={`inline-flex items-center gap-1.5 rounded-lg border-2 px-2.5 py-2 text-xs font-semibold transition ${
+                  displayMenuOpen
+                    ? 'accent-chip-active'
+                    : 'border-white/[0.1] bg-[#05070c] text-slate-300 hover:border-white/30 hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Display</span>
+              </button>
+
+              {displayMenuOpen && (
+                <div className="manga-panel silver-top-hairline absolute top-full right-0 z-40 mt-2 w-60 space-y-3 rounded-xl p-3.5 shadow-2xl sm:left-0 sm:right-auto">
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        Card Size
+                      </span>
+                      <span
+                        className="font-mono text-[11px] font-bold"
+                        style={{ color: 'var(--sl-accent-soft)' }}
+                      >
+                        {CARD_SIZE_LABELS[cardSize]}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={2}
+                      step={1}
+                      value={CARD_SIZE_ORDER.indexOf(cardSize)}
+                      onChange={(e) => {
+                        const next = CARD_SIZE_ORDER[Number(e.target.value)] ?? 'normal';
+                        onChangeCardSize(next);
+                      }}
+                      aria-label="Card size"
+                      className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-white/15 accent-sky-400"
+                    />
+                    <div className="mt-1 flex justify-between text-[10px] text-slate-500">
+                      <span>Compact</span>
+                      <span>Normal</span>
+                      <span>Large</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Card Badges
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onToggleScoreBadge}
+                      aria-pressed={showScoreBadge}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.07]"
+                    >
+                      <span className="inline-flex items-center gap-1.5">
+                        <Star className="h-3.5 w-3.5 text-amber-400" />
+                        AniList Score
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          showScoreBadge
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-white/[0.06] text-slate-500'
+                        }`}
+                      >
+                        {showScoreBadge ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={onToggleStatusBadge}
+                      aria-pressed={showStatusBadge}
+                      className="flex w-full items-center justify-between rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-2 text-xs font-medium text-slate-200 transition hover:bg-white/[0.07]"
+                    >
+                      <span>Watch Status</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                          showStatusBadge
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-white/[0.06] text-slate-500'
+                        }`}
+                      >
+                        {showStatusBadge ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -1095,6 +1262,7 @@ export function TierBoard({
                   >
                     <DroppableRowContainer
                       id={tier.id}
+                      cardSize={cardSize}
                       accentColor={displayColor}
                       isDropTarget={Boolean(
                         activeId &&
@@ -1114,7 +1282,9 @@ export function TierBoard({
                           onDelete={onDeleteItem}
                           onInspect={handleInspectItem}
                           readOnly={readOnly}
-                          showScore={mode === 'anilist_score'}
+                          showScore={showScoreBadge}
+                          showStatus={showStatusBadge}
+                          cardSize={cardSize}
                           accentColor={displayColor}
                           dropFx={dropFx?.id === item.id ? dropFx : null}
                           isTopTier={index === 0}
@@ -1363,6 +1533,7 @@ export function TierBoard({
                 <DroppableRowContainer
                   id={UNRANKED_ID}
                   asGrid
+                  cardSize={cardSize}
                   isDropTarget={Boolean(
                     activeId &&
                       hoveredContainer === UNRANKED_ID &&
@@ -1381,7 +1552,9 @@ export function TierBoard({
                       onDelete={onDeleteItem}
                       onInspect={handleInspectItem}
                       readOnly={readOnly}
-                      showScore={mode === 'anilist_score'}
+                      showScore={showScoreBadge}
+                      showStatus={showStatusBadge}
+                      cardSize={cardSize}
                       dropFx={dropFx?.id === item.id ? dropFx : null}
                       fillWidth
                     />
@@ -1398,7 +1571,9 @@ export function TierBoard({
               <AnimeCard
                 item={overlayItem}
                 overlay
-                showScore={mode === 'anilist_score'}
+                showScore={showScoreBadge}
+                showStatus={showStatusBadge}
+                cardSize={cardSize}
               />
             </div>
           ) : null}

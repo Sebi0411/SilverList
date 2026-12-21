@@ -12,7 +12,7 @@ import {
   MoreHorizontal,
   Pencil,
   Copy,
-  Download,
+  ImageDown,
 } from 'lucide-react';
 import type {
   AniListAnimeEntry,
@@ -33,6 +33,16 @@ import { emitCanvasBurst } from './lib/canvasFx';
 import { useAuth } from './hooks/useAuth';
 import { useListSync } from './hooks/useListSync';
 import { parseHashRoute } from './lib/hashRoute';
+import {
+  readStoredCardSize,
+  readStoredScoreBadgePrefs,
+  readStoredStatusBadge,
+  saveStoredCardSize,
+  saveStoredScoreBadgePrefs,
+  saveStoredStatusBadge,
+  type CardSize,
+} from './lib/cardDisplay';
+import { exportTierListPng } from './lib/exportTierListPng';
 import {
   isSoundMuted,
   playCascadeArrange,
@@ -173,8 +183,36 @@ export function App() {
   const [uploadingLocalLists, setUploadingLocalLists] = useState(false);
   const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
   const [listMenuOpen, setListMenuOpen] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
+  const [cardSize, setCardSize] = useState<CardSize>(() => readStoredCardSize());
+  const [showScoreBadgeByMode, setShowScoreBadgeByMode] = useState<Record<ListMode, boolean>>(() =>
+    readStoredScoreBadgePrefs(),
+  );
+  const [showStatusBadge, setShowStatusBadge] = useState<boolean>(() => readStoredStatusBadge());
   const listMenuRef = useRef<HTMLDivElement | null>(null);
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleChangeCardSize = useCallback((size: CardSize) => {
+    setCardSize(size);
+    saveStoredCardSize(size);
+  }, []);
+
+  const handleToggleScoreBadge = useCallback(() => {
+    const mode = activeList?.mode ?? activeMode;
+    setShowScoreBadgeByMode((prev) => {
+      const next = { ...prev, [mode]: !prev[mode] };
+      saveStoredScoreBadgePrefs(next);
+      return next;
+    });
+  }, [activeList?.mode, activeMode]);
+
+  const handleToggleStatusBadge = useCallback(() => {
+    setShowStatusBadge((prev) => {
+      const next = !prev;
+      saveStoredStatusBadge(next);
+      return next;
+    });
+  }, []);
   const [yatoMode, setYatoMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('silverlist_yato_mode') === '1';
@@ -612,48 +650,33 @@ export function App() {
     }
   };
 
-  const handleExportList = () => {
-    if (!activeList) return;
+  const handleExportPng = async () => {
+    if (!activeList || exportingPng) return;
     setListMenuOpen(false);
-    const payload = {
-      title: activeList.title,
-      mode: activeList.mode,
-      anilist_username: activeList.anilist_username,
-      exported_at: new Date().toISOString(),
-      tiers: tiers.map(({ label, color, position, score_min, score_max, id }) => ({
-        id,
-        label,
-        color,
-        position,
-        score_min,
-        score_max,
-      })),
-      items: items.map(
-        ({ tier_id, anilist_id, title, cover_url, user_score, watch_status, episodes_watched, total_episodes, position }) => ({
-          tier_id,
-          anilist_id,
-          title,
-          cover_url,
-          user_score,
-          watch_status,
-          episodes_watched,
-          total_episodes,
-          position,
-        }),
-      ),
-    };
-    const slug = activeList.title
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '') || 'silverlist';
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${slug}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exported "${activeList.title}" as JSON`);
+    setExportingPng(true);
+    try {
+      const showScore = showScoreBadgeByMode[activeList.mode];
+      const { filename, skippedImages } = await exportTierListPng({
+        list: activeList,
+        tiers,
+        items,
+        cardSize,
+        showScore,
+        showStatus: showStatusBadge,
+        yatoMode,
+      });
+      if (skippedImages > 0) {
+        showToast(
+          `Saved ${filename} (${skippedImages} cover${skippedImages === 1 ? '' : 's'} couldn't load)`,
+        );
+      } else {
+        showToast(`Saved ${filename}`);
+      }
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Could not export PNG image.'), 'err');
+    } finally {
+      setExportingPng(false);
+    }
   };
 
 
@@ -1295,11 +1318,16 @@ export function App() {
                         </button>
                         <button
                           type="button"
-                          onClick={handleExportList}
-                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/[0.07]"
+                          onClick={() => void handleExportPng()}
+                          disabled={exportingPng}
+                          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:bg-white/[0.07] disabled:opacity-50"
                         >
-                          <Download className="h-3.5 w-3.5 text-slate-400" />
-                          Export JSON
+                          {exportingPng ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-400" />
+                          ) : (
+                            <ImageDown className="h-3.5 w-3.5 text-slate-400" />
+                          )}
+                          {exportingPng ? 'Exporting PNG...' : 'Export as PNG'}
                         </button>
 
                         {isOwner && !isGuestShareSession && (
@@ -1389,6 +1417,12 @@ export function App() {
                 onAutoArrangeByScore={handleAutoArrangeByScore}
                 onOpenImport={() => setImportModalOpen(true)}
                 onAddAnime={handleAddSingleAnime}
+                cardSize={cardSize}
+                showScoreBadge={showScoreBadgeByMode[activeList.mode]}
+                showStatusBadge={showStatusBadge}
+                onChangeCardSize={handleChangeCardSize}
+                onToggleScoreBadge={handleToggleScoreBadge}
+                onToggleStatusBadge={handleToggleStatusBadge}
                 readOnly={readOnly}
               />
             </m.div>
