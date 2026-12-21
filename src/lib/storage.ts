@@ -519,6 +519,54 @@ export async function removeItem(itemId: string, isCloud: boolean): Promise<void
   );
 }
 
+export async function addSingleAnimeItem(
+  listId: string,
+  anime: AniListSearchResult,
+  existingItems: TierItem[],
+  isCloud: boolean,
+): Promise<TierItem> {
+  const unrankedCount = existingItems.filter((i) => i.tier_id === null).length;
+  const newItem: TierItem = {
+    id: generateLocalId(),
+    list_id: listId,
+    tier_id: null,
+    anilist_id: anime.anilist_id,
+    title: anime.title,
+    cover_url: anime.cover_url,
+    user_score: 0,
+    watch_status: null,
+    episodes_watched: 0,
+    total_episodes: anime.episodes,
+    position: unrankedCount,
+  };
+
+  if (isCloud && isSupabaseConfigured) {
+    const supabase = getSupabase()!;
+    const { data, error } = await supabase
+      .from('tier_items')
+      .insert({
+        id: newItem.id,
+        list_id: newItem.list_id,
+        tier_id: newItem.tier_id,
+        anilist_id: newItem.anilist_id,
+        title: newItem.title,
+        cover_url: newItem.cover_url,
+        user_score: newItem.user_score,
+        watch_status: newItem.watch_status,
+        episodes_watched: newItem.episodes_watched,
+        total_episodes: newItem.total_episodes,
+        position: newItem.position,
+      })
+      .select('*')
+      .single();
+    if (error) throw error;
+    return data as TierItem;
+  }
+
+  writeLocal(LOCAL_ITEMS_KEY, [...readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []), newItem]);
+  return newItem;
+}
+
 export async function importAnimeEntries(
   listId: string,
   entries: AniListAnimeEntry[],
@@ -728,6 +776,111 @@ export async function fetchAniListAnimeList(options: {
   }
 
   return entries;
+}
+
+export interface AniListSearchResult {
+  anilist_id: number;
+  title: string;
+  romaji_title: string | null;
+  cover_url: string | null;
+  format: string | null;
+  season_year: number | null;
+  episodes: number;
+  average_score: number | null;
+}
+
+const ANIME_SEARCH_QUERY = `
+query ($search: String, $perPage: Int) {
+  Page(page: 1, perPage: $perPage) {
+    media(search: $search, type: ANIME, sort: [SEARCH_MATCH, POPULARITY_DESC]) {
+      id
+      title {
+        english
+        romaji
+        native
+      }
+      coverImage {
+        extraLarge
+        large
+        medium
+      }
+      format
+      seasonYear
+      episodes
+      averageScore
+    }
+  }
+}
+`;
+
+const searchResultsCache = new Map<string, AniListSearchResult[]>();
+
+export async function searchAniListAnime(
+  query: string,
+  signal?: AbortSignal,
+  perPage = 7,
+): Promise<AniListSearchResult[]> {
+  const trimmed = query.trim();
+  if (trimmed.length < 2) return [];
+
+  const cacheKey = `${trimmed.toLowerCase()}::${perPage}`;
+  const cached = searchResultsCache.get(cacheKey);
+  if (cached) return cached;
+
+  const res = await fetch(ANILIST_GRAPHQL_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      query: ANIME_SEARCH_QUERY,
+      variables: { search: trimmed, perPage },
+    }),
+    signal,
+  });
+
+  if (res.status === 429) {
+    throw new Error('AniList search rate limit reached — pause a moment and try again.');
+  }
+  if (!res.ok) {
+    throw new Error('Could not reach AniList search right now.');
+  }
+
+  const payload = await res.json();
+  const list = (payload.data?.Page?.media ?? []) as Array<{
+    id: number;
+    title?: { english?: string | null; romaji?: string | null; native?: string | null };
+    coverImage?: { extraLarge?: string | null; large?: string | null; medium?: string | null };
+    format?: string | null;
+    seasonYear?: number | null;
+    episodes?: number | null;
+    averageScore?: number | null;
+  }>;
+
+  const results: AniListSearchResult[] = list.map((media) => {
+    const title =
+      media.title?.english || media.title?.romaji || media.title?.native || 'Untitled';
+    const romaji = media.title?.romaji ?? null;
+    return {
+      anilist_id: media.id,
+      title,
+      romaji_title: romaji && romaji.toLowerCase() !== title.toLowerCase() ? romaji : null,
+      cover_url:
+        media.coverImage?.large ?? media.coverImage?.extraLarge ?? media.coverImage?.medium ?? null,
+      format: media.format ?? null,
+      season_year: media.seasonYear ?? null,
+      episodes: media.episodes ?? 0,
+      average_score: media.averageScore ?? null,
+    };
+  });
+
+  if (searchResultsCache.size >= 100) {
+    const oldestKey = searchResultsCache.keys().next().value;
+    if (oldestKey !== undefined) searchResultsCache.delete(oldestKey);
+  }
+  searchResultsCache.set(cacheKey, results);
+  return results;
 }
 
 export interface AniListMediaDetails {

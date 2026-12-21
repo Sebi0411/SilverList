@@ -45,6 +45,7 @@ const WheelPage = lazy(() =>
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import { consumeOAuthReturnHash, handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
+  addSingleAnimeItem,
   createTierList,
   declineLocalUpload,
   deleteTierList,
@@ -59,6 +60,7 @@ import {
   uploadLocalList,
   upsertTier,
   upsertTiers,
+  type AniListSearchResult,
 } from './lib/storage';
 import {
   generateLocalId,
@@ -868,6 +870,23 @@ export function App() {
     }
   };
 
+  const handleAddSingleAnime = async (anime: AniListSearchResult) => {
+    if (!activeList || readOnly) return;
+    if (items.some((i) => i.anilist_id === anime.anilist_id)) {
+      showToast(`"${anime.title}" is already in this list`, 'err');
+      return;
+    }
+    try {
+      const saved = await addSingleAnimeItem(activeList.id, anime, items, isCloud);
+      setItems((prev) => (prev.some((i) => i.id === saved.id) ? prev : [...prev, saved]));
+      notifyPeers();
+      playImportSuccess();
+      showToast(`Added "${anime.title}" to Unranked`);
+    } catch (err) {
+      showToast(getErrorMessage(err, `Failed to add "${anime.title}".`), 'err');
+    }
+  };
+
   const handleImport = async (entries: AniListAnimeEntry[], sourceUsername: string | null) => {
     if (!activeList) return;
     let targetTiers = tiers;
@@ -1252,6 +1271,7 @@ export function App() {
                 onReorderTier={handleReorderTier}
                 onAutoArrangeByScore={handleAutoArrangeByScore}
                 onOpenImport={() => setImportModalOpen(true)}
+                onAddAnime={handleAddSingleAnime}
                 readOnly={readOnly}
               />
             </motion.div>

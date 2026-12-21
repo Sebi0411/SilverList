@@ -43,6 +43,8 @@ import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
 import { TierColorPicker, isDarkHexColor } from './TierColorPicker';
+import { AniListSearchInput } from './AniListSearchInput';
+import type { AniListSearchResult } from '../lib/storage';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import { playTierDrop } from '../lib/wheelSound';
 
@@ -84,6 +86,7 @@ interface TierBoardProps {
   onReorderTier: (tierId: string, direction: 'up' | 'down') => void;
   onAutoArrangeByScore: () => void;
   onOpenImport: () => void;
+  onAddAnime?: (anime: AniListSearchResult) => Promise<void> | void;
   readOnly?: boolean;
 }
 
@@ -355,6 +358,7 @@ export function TierBoard({
   onReorderTier,
   onAutoArrangeByScore,
   onOpenImport,
+  onAddAnime,
   readOnly = false,
 }: TierBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -405,6 +409,10 @@ export function TierBoard({
 
   const effectiveItems = dragItems ?? items;
   const tierIdSet = useMemo(() => new Set(tiers.map((t) => t.id)), [tiers]);
+  const existingAniListIds = useMemo(
+    () => new Set(items.map((i) => i.anilist_id).filter((id) => id > 0)),
+    [items],
+  );
 
   // O(1) lookup map of itemId -> containerId so collisionDetection never does O(N^2) scans
   const itemContainerMap = useMemo(() => {
@@ -830,11 +838,21 @@ export function TierBoard({
       {/* Toolbar — Manga Panel Frame */}
       <div className="manga-panel silver-top-hairline flex flex-wrap items-center justify-between gap-3 rounded-xl p-3">
         <div className="flex flex-1 flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[200px] flex-1 max-w-xs">
+          {!readOnly && onAddAnime && (
+            <AniListSearchInput
+              onSelectAnime={onAddAnime}
+              isAlreadyAdded={(id) => existingAniListIds.has(id)}
+              addedBadgeLabel="In list"
+              placeholder="Search AniList to add anime..."
+              className="min-w-[230px] flex-1 max-w-xs"
+            />
+          )}
+
+          <div className="relative min-w-[175px] flex-1 max-w-[230px]">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input
               type="text"
-              placeholder="Filter anime..."
+              placeholder="Filter this list..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="w-full rounded-lg border-2 border-white/[0.1] bg-[#05070c] py-2 pr-3 pl-9 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"

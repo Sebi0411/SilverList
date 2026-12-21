@@ -23,7 +23,7 @@ import {
   Info,
 } from 'lucide-react';
 import type { AniListAnimeEntry, TierItem, UserProfile, WheelEntry } from '../types';
-import { fetchAniListAnimeList } from '../lib/storage';
+import { fetchAniListAnimeList, type AniListSearchResult } from '../lib/storage';
 import { generateLocalId, SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -43,12 +43,14 @@ import {
 } from '../lib/wheelSound';
 import { HoloCard } from './HoloCard';
 import { CardInspectModal } from './CardInspectModal';
+import { AniListSearchInput } from './AniListSearchInput';
 import { emitCanvasBurst } from '../lib/canvasFx';
 
 const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
 const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
 const PTW_POOL_KEY = 'silverlist_ptw_pool_v1';
 const PTW_USER_KEY = 'silverlist_ptw_user_v1';
+const WHEEL_PICKS_KEY = 'silverlist_wheel_picks_v1';
 
 // Curated rich jewel-toned Edo dark-mode slice palette (high contrast with crisp light text)
 const SLICE_PALETTE = [
@@ -167,11 +169,18 @@ export function WheelPage({
   const [ptwPool, setPtwPool] = useState<AniListAnimeEntry[]>(() =>
     readStored<AniListAnimeEntry[]>(PTW_POOL_KEY, []),
   );
+  const [customPicks, setCustomPicks] = useState<AniListAnimeEntry[]>(() =>
+    readStored<AniListAnimeEntry[]>(WHEEL_PICKS_KEY, []),
+  );
+  const [poolTab, setPoolTab] = useState<'picks' | 'ptw'>('picks');
   const [ptwUsername, setPtwUsername] = useState<string>(
     () => localStorage.getItem(PTW_USER_KEY) || profile?.anilist_username || '',
   );
   const [ptwSearch, setPtwSearch] = useState('');
-  const [inspectedPtw, setInspectedPtw] = useState<AniListAnimeEntry | null>(null);
+  const [inspectedCard, setInspectedCard] = useState<{
+    anime: AniListAnimeEntry;
+    source: 'ptw' | 'picks' | 'wheel';
+  } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [importLoading, setImportLoading] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
@@ -235,6 +244,14 @@ export function WheelPage({
       // ignore quota errors
     }
   }, [ptwPool]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WHEEL_PICKS_KEY, JSON.stringify(customPicks));
+    } catch {
+      // ignore quota errors
+    }
+  }, [customPicks]);
 
   useEffect(() => {
     try {
@@ -422,9 +439,8 @@ export function WheelPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleSpin, importOpen, resultModal]);
 
-  const handleAddEntry = (e?: React.FormEvent) => {
-    e?.preventDefault();
-    const text = newEntryText.trim();
+  const handleAddCustomText = (rawText: string) => {
+    const text = rawText.trim();
     if (!text) return;
 
     // Support pasting multiple lines directly into single input too
@@ -444,6 +460,46 @@ export function WheelPage({
     ]);
     playWheelEntryToggle(true);
     setNewEntryText('');
+  };
+
+  const handleSelectAniListSuggestion = (anime: AniListSearchResult) => {
+    if (isSpinning) return;
+
+    const poolEntry: AniListAnimeEntry = {
+      anilist_id: anime.anilist_id,
+      title: anime.title,
+      cover_url: anime.cover_url,
+      user_score: 0,
+      watch_status: '',
+      episodes_watched: 0,
+      total_episodes: anime.episodes,
+    };
+
+    const inPtw = ptwPool.some((a) => a.anilist_id === anime.anilist_id);
+    if (!inPtw) {
+      setCustomPicks((prev) =>
+        prev.some((a) => a.anilist_id === anime.anilist_id) ? prev : [poolEntry, ...prev],
+      );
+      setPoolTab('picks');
+    }
+
+    if (!isAnimeOnWheel(poolEntry)) {
+      playWheelEntryToggle(true);
+      setEntries((prev) => [
+        ...prev,
+        {
+          id: generateLocalId(),
+          label: anime.title,
+          color: SLICE_PALETTE[prev.length % SLICE_PALETTE.length],
+          weight: 1,
+          anilist_id: anime.anilist_id,
+          cover_url: anime.cover_url,
+        },
+      ]);
+      onShowToast(`Added "${anime.title}" to The Wheel`);
+    } else {
+      onShowToast(`"${anime.title}" is already on The Wheel`);
+    }
   };
 
   const handleApplyBulkAdd = () => {
@@ -560,9 +616,40 @@ export function WheelPage({
 
   const handleRemoveFromPtwPool = (anilistId: number) => {
     setPtwPool((prev) => prev.filter((a) => a.anilist_id !== anilistId));
-    if (inspectedPtw?.anilist_id === anilistId) {
-      setInspectedPtw(null);
+    if (inspectedCard?.anime.anilist_id === anilistId && inspectedCard.source === 'ptw') {
+      setInspectedCard(null);
     }
+  };
+
+  const handleRemoveFromCustomPicks = (anilistId: number) => {
+    setCustomPicks((prev) => prev.filter((a) => a.anilist_id !== anilistId));
+    if (inspectedCard?.anime.anilist_id === anilistId && inspectedCard.source === 'picks') {
+      setInspectedCard(null);
+    }
+  };
+
+  const handleAddRandomFromCustomPicks = (count = 3) => {
+    if (isSpinning) return;
+    const available = customPicks.filter((a) => !isAnimeOnWheel(a));
+    if (available.length === 0) {
+      onShowToast('All shows from your AniList Picks are already on The Wheel!', 'err');
+      return;
+    }
+    const shuffled = [...available].sort(() => Math.random() - 0.5);
+    const picked = shuffled.slice(0, count);
+    setEntries((prev) => [
+      ...prev,
+      ...picked.map((anime, i) => ({
+        id: generateLocalId(),
+        label: anime.title,
+        color: SLICE_PALETTE[(prev.length + i) % SLICE_PALETTE.length],
+        weight: 1,
+        anilist_id: anime.anilist_id,
+        cover_url: anime.cover_url,
+      })),
+    ]);
+    playShuffleRiff();
+    onShowToast(`Tossed ${picked.length} random AniList Picks onto The Wheel!`);
   };
 
   const handleToggleAnimeOnWheel = (anime: AniListAnimeEntry) => {
@@ -851,24 +938,17 @@ export function WheelPage({
               </div>
             </div>
           ) : (
-            <form onSubmit={handleAddEntry} className="mb-3 flex gap-1.5">
-              <input
-                type="text"
-                value={newEntryText}
-                onChange={(e) => setNewEntryText(e.target.value)}
-                placeholder="Add any suggestion..."
-                disabled={isSpinning}
-                className="min-w-0 flex-1 rounded-xl border border-white/[0.09] bg-[#06080d] px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/30"
-              />
-              <button
-                type="submit"
-                disabled={isSpinning || !newEntryText.trim()}
-                className="btn-silver inline-flex shrink-0 items-center justify-center rounded-xl px-3 py-2 text-sm font-bold transition disabled:opacity-40"
-                title="Add to The Wheel"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </form>
+            <AniListSearchInput
+              value={newEntryText}
+              onChange={setNewEntryText}
+              onSelectAnime={handleSelectAniListSuggestion}
+              onSubmitCustomText={handleAddCustomText}
+              isAlreadyAdded={(id) => onWheelAniListIds.has(id)}
+              addedBadgeLabel="On Wheel"
+              placeholder="Search AniList or add text..."
+              disabled={isSpinning}
+              className="mb-3"
+            />
           )}
 
           {/* Active Entries List */}
@@ -899,15 +979,67 @@ export function WheelPage({
                       title="Click to change slice color"
                     />
                     {entry.cover_url && (
-                      <img
-                        src={entry.cover_url}
-                        alt=""
-                        className="h-7 w-5 shrink-0 rounded object-cover ring-1 ring-white/10"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!entry.anilist_id) return;
+                          const fromPtw = ptwPool.find((a) => a.anilist_id === entry.anilist_id);
+                          const fromPicks = customPicks.find(
+                            (a) => a.anilist_id === entry.anilist_id,
+                          );
+                          setInspectedCard({
+                            anime: fromPtw ??
+                              fromPicks ?? {
+                                anilist_id: entry.anilist_id,
+                                title: entry.label,
+                                cover_url: entry.cover_url ?? null,
+                                user_score: 0,
+                                watch_status: '',
+                                episodes_watched: 0,
+                                total_episodes: 0,
+                              },
+                            source: fromPtw ? 'ptw' : fromPicks ? 'picks' : 'wheel',
+                          });
+                        }}
+                        disabled={!entry.anilist_id}
+                        className="shrink-0 overflow-hidden rounded ring-1 ring-white/10 transition hover:ring-white/40 disabled:cursor-default"
+                        title={entry.anilist_id ? `Inspect ${entry.label}` : undefined}
+                      >
+                        <img src={entry.cover_url} alt="" className="h-7 w-5 object-cover" />
+                      </button>
                     )}
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-100">
                       {entry.label}
                     </span>
+                    {entry.anilist_id && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const fromPtw = ptwPool.find((a) => a.anilist_id === entry.anilist_id);
+                          const fromPicks = customPicks.find(
+                            (a) => a.anilist_id === entry.anilist_id,
+                          );
+                          setInspectedCard({
+                            anime: fromPtw ??
+                              fromPicks ?? {
+                                anilist_id: entry.anilist_id!,
+                                title: entry.label,
+                                cover_url: entry.cover_url ?? null,
+                                user_score: 0,
+                                watch_status: '',
+                                episodes_watched: 0,
+                                total_episodes: 0,
+                              },
+                            source: fromPtw ? 'ptw' : fromPicks ? 'picks' : 'wheel',
+                          });
+                        }}
+                        className="hidden shrink-0 rounded-md p-1 text-slate-400 transition hover:bg-white/[0.08] hover:text-white group-hover:inline-flex"
+                        title="Anime details"
+                        aria-label={`Inspect ${entry.label}`}
+                      >
+                        <Info className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={isSpinning}
@@ -1255,228 +1387,392 @@ export function WheelPage({
           </div>
         </section>
 
-        {/* RIGHT SIDEBAR: Plan to Watch Pool (Manga Panel Sticky Sidebar) */}
+        {/* RIGHT SIDEBAR: Plan to Watch Pool & AniList Picks (Manga Panel Sticky Sidebar) */}
         <aside className="manga-panel silver-top-hairline order-3 flex flex-col overflow-hidden rounded-xl p-2.5 xl:sticky xl:top-[76px] xl:max-h-[calc(100vh-96px)] xl:w-[418px] xl:shrink-0">
-          <div className="mb-2 flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 pb-2">
-            <div className="flex items-center gap-2">
-              <h3
-                className="text-xs font-bold uppercase tracking-[0.12em] text-slate-300"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                Plan to Watch Pool
-              </h3>
-              <span
-                className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-                style={{
-                  borderColor: 'var(--sl-accent-border)',
-                  backgroundColor: 'var(--sl-accent-bg)',
-                  color: 'var(--sl-accent-soft)',
-                }}
-              >
-                {ptwPool.length}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              {ptwPool.length > 0 && (
-                <button
-                  type="button"
-                  disabled={isSpinning}
-                  onClick={() => handleAddRandomFromPool(3)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.09] disabled:opacity-40"
-                  title="Add 3 random Plan to Watch shows to The Wheel"
-                >
-                  <Dices className="h-3 w-3" style={{ color: 'var(--sl-accent-soft)' }} />
-                  +3
-                </button>
-              )}
+          {/* Segmented Pool Switcher */}
+          <div className="mb-2 flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-1 pb-2">
+            <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#06080d] p-0.5">
               <button
                 type="button"
-                onClick={() => setImportOpen(true)}
-                className="btn-silver inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
+                onClick={() => setPoolTab('picks')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold tracking-wide transition ${
+                  poolTab === 'picks'
+                    ? 'accent-chip-active border'
+                    : 'border border-transparent text-slate-400 hover:text-slate-100'
+                }`}
               >
-                <Download className="h-3 w-3" />
-                Import
+                <span style={{ fontFamily: 'var(--font-display)' }}>AniList Picks</span>
+                <span className="font-mono text-[10px] opacity-85">{customPicks.length}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPoolTab('ptw')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-bold tracking-wide transition ${
+                  poolTab === 'ptw'
+                    ? 'accent-chip-active border'
+                    : 'border border-transparent text-slate-400 hover:text-slate-100'
+                }`}
+              >
+                <span style={{ fontFamily: 'var(--font-display)' }}>Plan to Watch</span>
+                <span className="font-mono text-[10px] opacity-85">{ptwPool.length}</span>
               </button>
             </div>
-          </div>
 
-          {ptwPool.length > 0 && (
-            <div className="relative mb-2 shrink-0 px-1">
-              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={ptwSearch}
-                onChange={(e) => setPtwSearch(e.target.value)}
-                placeholder="Filter Plan to Watch..."
-                className="w-full rounded-xl border border-white/[0.08] bg-[#06080d] py-1.5 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-white/25"
-              />
-            </div>
-          )}
-
-          <div className="flex-1 overflow-y-auto overscroll-y-contain">
-            {ptwPool.length === 0 ? (
-              <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
-                <p className="text-sm font-semibold text-slate-200">No Plan to Watch shows loaded</p>
-                <p className="mt-1 max-w-[260px] text-xs text-slate-400">
-                  Import your AniList <span className="text-slate-200">Planning</span> list here, then click any poster to toss it onto The Wheel.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setImportOpen(true)}
-                  className="btn-silver mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  Import Plan to Watch
-                </button>
-              </div>
-            ) : filteredPtwPool.length === 0 ? (
-              <p className="py-10 text-center text-xs text-slate-500">
-                No Plan to Watch anime match &ldquo;{ptwSearch}&rdquo;.
-              </p>
-            ) : (
-              <div className="flex flex-wrap gap-2.5 p-2.5">
-                {filteredPtwPool.map((anime) => {
-                  const active = isAnimeOnWheel(anime);
-                  return (
-                    <div
-                      key={anime.anilist_id}
-                      role="button"
-                      tabIndex={0}
-                      aria-disabled={isSpinning}
-                      onClick={() => handleToggleAnimeOnWheel(anime)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          handleToggleAnimeOnWheel(anime);
-                        }
-                      }}
-                      className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
-                        active ? 'ring-2' : 'border-white/[0.14]'
-                      } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
-                      style={
-                        {
-                          '--card-glow': 'var(--sl-accent-soft)',
-                          ...(active
-                            ? {
-                                borderColor: 'var(--sl-accent)',
-                                boxShadow: '0 0 18px -4px var(--sl-accent-glow)',
-                              }
-                            : {}),
-                        } as React.CSSProperties
-                      }
-                      title={
-                        active
-                          ? `Remove "${anime.title}" from The Wheel™`
-                          : `Add "${anime.title}" to The Wheel™`
-                      }
+            <div className="flex shrink-0 items-center gap-1.5">
+              {poolTab === 'ptw' ? (
+                <>
+                  {ptwPool.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isSpinning}
+                      onClick={() => handleAddRandomFromPool(3)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.09] disabled:opacity-40"
+                      title="Add 3 random Plan to Watch shows to The Wheel"
                     >
-                      {anime.cover_url ? (
-                        <img
-                          src={anime.cover_url}
-                          alt={anime.title}
-                          loading="lazy"
-                          decoding="async"
-                          className={`h-full w-full object-cover select-none transition ${
-                            active ? 'brightness-90' : ''
-                          }`}
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
-                          {anime.title}
-                        </div>
-                      )}
-
-                      {/* Top-Left: ON indicator when currently on The Wheel™ */}
-                      {active && (
-                        <div
-                          className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
-                          style={{ backgroundColor: 'var(--sl-accent-soft)' }}
-                        >
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
-                          ON
-                        </div>
-                      )}
-
-                      {/* Top-Right (hover): Info bubble + Remove from Pool X */}
-                      <div className="absolute top-1.5 right-1.5 z-20 hidden items-center gap-1 group-hover:flex">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInspectedPtw(anime);
-                          }}
-                          className="rounded-full border border-white/20 bg-[#05070c]/92 p-1 text-slate-200 transition-colors hover:border-sky-300/60 hover:bg-sky-500/30 hover:text-white"
-                          title="Anime details"
-                          aria-label={`Inspect ${anime.title}`}
-                        >
-                          <Info className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleRemoveFromPtwPool(anime.anilist_id);
-                          }}
-                          className="rounded-md border border-white/15 bg-[#05070c]/92 p-1 text-slate-300 transition-colors hover:border-rose-400/50 hover:bg-rose-600 hover:text-white"
-                          title="Remove from Plan to Watch pool"
-                          aria-label={`Remove ${anime.title} from Plan to Watch pool`}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-
-                      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/82 to-transparent px-2 pt-7 pb-2">
-                        <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
-                          {anime.title}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                      <Dices className="h-3 w-3" style={{ color: 'var(--sl-accent-soft)' }} />
+                      +3
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(true)}
+                    className="btn-silver inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition"
+                  >
+                    <Download className="h-3 w-3" />
+                    Import
+                  </button>
+                </>
+              ) : (
+                customPicks.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={isSpinning}
+                    onClick={() => handleAddRandomFromCustomPicks(3)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-[11px] font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.09] disabled:opacity-40"
+                    title="Add 3 random AniList Picks to The Wheel"
+                  >
+                    <Dices className="h-3 w-3" style={{ color: 'var(--sl-accent-soft)' }} />
+                    +3
+                  </button>
+                )
+              )}
+            </div>
           </div>
+
+          {poolTab === 'ptw' ? (
+            <>
+              {ptwPool.length > 0 && (
+                <div className="relative mb-2 shrink-0 px-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={ptwSearch}
+                    onChange={(e) => setPtwSearch(e.target.value)}
+                    placeholder="Filter Plan to Watch..."
+                    className="w-full rounded-xl border border-white/[0.08] bg-[#06080d] py-1.5 pr-3 pl-8 text-xs text-slate-100 placeholder:text-slate-500 outline-none focus:border-white/25"
+                  />
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto overscroll-y-contain">
+                {ptwPool.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+                    <p className="text-sm font-semibold text-slate-200">
+                      No Plan to Watch shows loaded
+                    </p>
+                    <p className="mt-1 max-w-[260px] text-xs text-slate-400">
+                      Import your AniList <span className="text-slate-200">Planning</span> list here, or switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => setPoolTab('picks')}
+                        className="font-semibold underline-offset-2 hover:underline"
+                        style={{ color: 'var(--sl-accent-soft)' }}
+                      >
+                        AniList Picks
+                      </button>{' '}
+                      to search and add shows directly.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setImportOpen(true)}
+                      className="btn-silver mt-4 inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Import Plan to Watch
+                    </button>
+                  </div>
+                ) : filteredPtwPool.length === 0 ? (
+                  <p className="py-10 text-center text-xs text-slate-500">
+                    No Plan to Watch anime match &ldquo;{ptwSearch}&rdquo;.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap gap-2.5 p-2.5">
+                    {filteredPtwPool.map((anime) => {
+                      const active = isAnimeOnWheel(anime);
+                      return (
+                        <div
+                          key={anime.anilist_id}
+                          role="button"
+                          tabIndex={0}
+                          aria-disabled={isSpinning}
+                          onClick={() => handleToggleAnimeOnWheel(anime)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleToggleAnimeOnWheel(anime);
+                            }
+                          }}
+                          className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
+                            active ? 'ring-2' : 'border-white/[0.14]'
+                          } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
+                          style={
+                            {
+                              '--card-glow': 'var(--sl-accent-soft)',
+                              ...(active
+                                ? {
+                                    borderColor: 'var(--sl-accent)',
+                                    boxShadow: '0 0 18px -4px var(--sl-accent-glow)',
+                                  }
+                                : {}),
+                            } as React.CSSProperties
+                          }
+                          title={
+                            active
+                              ? `Remove "${anime.title}" from The Wheel™`
+                              : `Add "${anime.title}" to The Wheel™`
+                          }
+                        >
+                          {anime.cover_url ? (
+                            <img
+                              src={anime.cover_url}
+                              alt={anime.title}
+                              loading="lazy"
+                              decoding="async"
+                              className={`h-full w-full object-cover select-none transition ${
+                                active ? 'brightness-90' : ''
+                              }`}
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
+                              {anime.title}
+                            </div>
+                          )}
+
+                          {active && (
+                            <div
+                              className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
+                              style={{ backgroundColor: 'var(--sl-accent-soft)' }}
+                            >
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              ON
+                            </div>
+                          )}
+
+                          <div className="absolute top-1.5 right-1.5 z-20 hidden items-center gap-1 group-hover:flex">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectedCard({ anime, source: 'ptw' });
+                              }}
+                              className="rounded-full border border-white/20 bg-[#05070c]/92 p-1 text-slate-200 transition-colors hover:border-sky-300/60 hover:bg-sky-500/30 hover:text-white"
+                              title="Anime details"
+                              aria-label={`Inspect ${anime.title}`}
+                            >
+                              <Info className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveFromPtwPool(anime.anilist_id);
+                              }}
+                              className="rounded-md border border-white/15 bg-[#05070c]/92 p-1 text-slate-300 transition-colors hover:border-rose-400/50 hover:bg-rose-600 hover:text-white"
+                              title="Remove from Plan to Watch pool"
+                              aria-label={`Remove ${anime.title} from Plan to Watch pool`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/82 to-transparent px-2 pt-7 pb-2">
+                            <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+                              {anime.title}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mb-2 shrink-0 px-1">
+                <AniListSearchInput
+                  onSelectAnime={handleSelectAniListSuggestion}
+                  isAlreadyAdded={(id) =>
+                    customPicks.some((a) => a.anilist_id === id) && onWheelAniListIds.has(id)
+                  }
+                  addedBadgeLabel="On Wheel"
+                  placeholder="Search AniList to add anime cards..."
+                  disabled={isSpinning}
+                  compact
+                />
+              </div>
+
+              <div className="flex-1 overflow-y-auto overscroll-y-contain">
+                {customPicks.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
+                    <p className="text-sm font-semibold text-slate-200">No AniList picks yet</p>
+                    <p className="mt-1 max-w-[260px] text-xs text-slate-400">
+                      Search any anime above (or from Suggestions on the left) to keep its full card here separate from your Plan to Watch list.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-2.5 p-2.5">
+                    {customPicks.map((anime) => {
+                      const active = isAnimeOnWheel(anime);
+                      return (
+                        <div
+                          key={anime.anilist_id}
+                          role="button"
+                          tabIndex={0}
+                          aria-disabled={isSpinning}
+                          onClick={() => handleToggleAnimeOnWheel(anime)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleToggleAnimeOnWheel(anime);
+                            }
+                          }}
+                          className={`group anime-card-frame relative h-[128px] w-[92px] shrink-0 cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none sm:h-[154px] sm:w-[112px] ${
+                            active ? 'ring-2' : 'border-white/[0.14]'
+                          } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
+                          style={
+                            {
+                              '--card-glow': 'var(--sl-accent-soft)',
+                              ...(active
+                                ? {
+                                    borderColor: 'var(--sl-accent)',
+                                    boxShadow: '0 0 18px -4px var(--sl-accent-glow)',
+                                  }
+                                : {}),
+                            } as React.CSSProperties
+                          }
+                          title={
+                            active
+                              ? `Remove "${anime.title}" from The Wheel™`
+                              : `Add "${anime.title}" to The Wheel™`
+                          }
+                        >
+                          {anime.cover_url ? (
+                            <img
+                              src={anime.cover_url}
+                              alt={anime.title}
+                              loading="lazy"
+                              decoding="async"
+                              className={`h-full w-full object-cover select-none transition ${
+                                active ? 'brightness-90' : ''
+                              }`}
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
+                              {anime.title}
+                            </div>
+                          )}
+
+                          {active && (
+                            <div
+                              className="absolute top-1.5 left-1.5 z-10 flex items-center gap-0.5 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-bold text-zinc-950 shadow"
+                              style={{ backgroundColor: 'var(--sl-accent-soft)' }}
+                            >
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                              ON
+                            </div>
+                          )}
+
+                          <div className="absolute top-1.5 right-1.5 z-20 hidden items-center gap-1 group-hover:flex">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setInspectedCard({ anime, source: 'picks' });
+                              }}
+                              className="rounded-full border border-white/20 bg-[#05070c]/92 p-1 text-slate-200 transition-colors hover:border-sky-300/60 hover:bg-sky-500/30 hover:text-white"
+                              title="Anime details"
+                              aria-label={`Inspect ${anime.title}`}
+                            >
+                              <Info className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveFromCustomPicks(anime.anilist_id);
+                              }}
+                              className="rounded-md border border-white/15 bg-[#05070c]/92 p-1 text-slate-300 transition-colors hover:border-rose-400/50 hover:bg-rose-600 hover:text-white"
+                              title="Remove from AniList Picks"
+                              aria-label={`Remove ${anime.title} from AniList Picks`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#05070c] via-[#05070c]/82 to-transparent px-2 pt-7 pb-2">
+                            <p className="line-clamp-2 text-[11px] leading-tight font-medium text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+                              {anime.title}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
         </aside>
       </div>
 
-      {/* Plan to Watch Anime Details Modal (reuses CardInspectModal with live AniList info) */}
+      {/* Wheel Anime Details Modal (reuses CardInspectModal with live AniList info) */}
       <CardInspectModal
         item={
-          inspectedPtw
+          inspectedCard
             ? ({
-                id: `ptw-${inspectedPtw.anilist_id}`,
+                id: `${inspectedCard.source}-${inspectedCard.anime.anilist_id}`,
                 list_id: 'wheel',
                 tier_id: null,
-                anilist_id: inspectedPtw.anilist_id,
-                title: inspectedPtw.title,
-                cover_url: inspectedPtw.cover_url,
-                user_score: inspectedPtw.user_score,
-                watch_status: inspectedPtw.watch_status,
-                episodes_watched: inspectedPtw.episodes_watched,
-                total_episodes: inspectedPtw.total_episodes,
+                anilist_id: inspectedCard.anime.anilist_id,
+                title: inspectedCard.anime.title,
+                cover_url: inspectedCard.anime.cover_url,
+                user_score: inspectedCard.anime.user_score,
+                watch_status: inspectedCard.anime.watch_status || null,
+                episodes_watched: inspectedCard.anime.episodes_watched,
+                total_episodes: inspectedCard.anime.total_episodes,
                 position: 0,
               } satisfies TierItem)
             : null
         }
         tiers={[]}
-        onClose={() => setInspectedPtw(null)}
+        onClose={() => setInspectedCard(null)}
         onAssignTier={() => {}}
         onDelete={() => {}}
         hideTierBadge
         customFooter={
-          inspectedPtw ? (
+          inspectedCard ? (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={isSpinning}
                 onClick={() => {
-                  handleToggleAnimeOnWheel(inspectedPtw);
-                  setInspectedPtw(null);
+                  handleToggleAnimeOnWheel(inspectedCard.anime);
+                  setInspectedCard(null);
                 }}
                 className="btn-silver inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold transition disabled:opacity-45"
               >
-                {isAnimeOnWheel(inspectedPtw) ? (
+                {isAnimeOnWheel(inspectedCard.anime) ? (
                   <>
                     <X className="h-3.5 w-3.5" />
                     Remove from The Wheel™
@@ -1488,14 +1784,20 @@ export function WheelPage({
                   </>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => handleRemoveFromPtwPool(inspectedPtw.anilist_id)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Remove from Pool
-              </button>
+              {inspectedCard.source !== 'wheel' && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    inspectedCard.source === 'ptw'
+                      ? handleRemoveFromPtwPool(inspectedCard.anime.anilist_id)
+                      : handleRemoveFromCustomPicks(inspectedCard.anime.anilist_id)
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:bg-rose-500/20 hover:text-rose-200"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  {inspectedCard.source === 'ptw' ? 'Remove from Plan to Watch' : 'Remove from Picks'}
+                </button>
+              )}
             </div>
           ) : null
         }
