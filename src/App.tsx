@@ -99,6 +99,7 @@ export function App() {
   const [loadingList, setLoadingList] = useState(true);
 
   const [shareCodeInUrl, setShareCodeInUrl] = useState<string | null>(null);
+  const [activeListIsCloud, setActiveListIsCloud] = useState(false);
   const [presenceMembers, setPresenceMembers] = useState<PresenceMember[]>([]);
   const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -136,9 +137,11 @@ export function App() {
     setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3200);
   }, []);
 
+  // A list is "cloud" only if it was actually loaded from Supabase; a ?share= URL alone
+  // must not make a localStorage-only list look live.
   const isCloud = useMemo(
-    () => Boolean(isSupabaseConfigured && (profile || shareCodeInUrl)),
-    [profile, shareCodeInUrl],
+    () => Boolean(isSupabaseConfigured && (activeList ? activeListIsCloud : profile)),
+    [activeList, activeListIsCloud, profile],
   );
 
   const isOwner = useMemo(() => {
@@ -148,8 +151,8 @@ export function App() {
   }, [activeList, isCloud, profile]);
 
   const isGuestShareSession = useMemo(
-    () => Boolean(shareCodeInUrl && activeList && activeList.owner_id !== profile?.id),
-    [shareCodeInUrl, activeList, profile],
+    () => Boolean(isCloud && shareCodeInUrl && activeList && activeList.owner_id !== profile?.id),
+    [isCloud, shareCodeInUrl, activeList, profile],
   );
 
   const readOnly = useMemo(() => {
@@ -275,6 +278,7 @@ export function App() {
           return;
         }
         setActiveList(full.list);
+        setActiveListIsCloud(full.isCloud);
         setActiveMode(full.list.mode);
         setActiveTab(full.list.mode);
         setTiers(full.tiers);
@@ -432,6 +436,7 @@ export function App() {
       const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
       setLists((prev) => [full.list, ...prev]);
       setActiveList(full.list);
+      setActiveListIsCloud(full.isCloud);
       setActiveMode(mode);
       setActiveTab(mode);
       setTiers(full.tiers);

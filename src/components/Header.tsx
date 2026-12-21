@@ -160,7 +160,7 @@ export function Header({
                   ? 'border-emerald-400/35 bg-emerald-400/12 text-emerald-300'
                   : 'border-white/15 bg-white/[0.05] text-slate-400'
               }`}
-              title={isCloud ? 'Synced via Supabase' : 'Local demo storage (configure Supabase to sync)'}
+              title={isCloud ? 'Synced via Supabase' : 'Saved only in this browser (not synced)'}
             >
               {isCloud ? <Cloud className="h-2.5 w-2.5" /> : <HardDrive className="h-2.5 w-2.5" />}
               {isCloud ? 'LIVE' : 'DEMO'}

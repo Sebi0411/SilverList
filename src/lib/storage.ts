@@ -67,6 +67,8 @@ export interface FullListData {
   list: TierList;
   tiers: TierRow[];
   items: TierItem[];
+  /** True only when the list was read from / written to Supabase, not localStorage. */
+  isCloud: boolean;
 }
 
 export function ensureLocalSeed(): TierList[] {
@@ -174,6 +176,7 @@ export async function fetchFullList(
           list: listRes.data as TierList,
           tiers: (tiersRes.data ?? []) as TierRow[],
           items: (itemsRes.data ?? []) as TierItem[],
+          isCloud: true,
         };
       }
     }
@@ -191,7 +194,7 @@ export async function fetchFullList(
     .filter((i) => i.list_id === listId)
     .sort((a, b) => a.position - b.position);
 
-  return { list, tiers, items };
+  return { list, tiers, items, isCloud: false };
 }
 
 export async function createTierList(
@@ -231,6 +234,7 @@ export async function createTierList(
       list,
       tiers: (tiersData ?? []) as TierRow[],
       items: [],
+      isCloud: true,
     };
   }
 
@@ -254,7 +258,7 @@ export async function createTierList(
   writeLocal(LOCAL_LISTS_KEY, [list, ...readLocal<TierList[]>(LOCAL_LISTS_KEY, [])]);
   writeLocal(LOCAL_TIERS_KEY, [...readLocal<TierRow[]>(LOCAL_TIERS_KEY, []), ...tiers]);
 
-  return { list, tiers, items: [] };
+  return { list, tiers, items: [], isCloud: false };
 }
 
 export async function updateListMeta(

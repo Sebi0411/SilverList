@@ -108,6 +108,13 @@ export function ShareModal({
 
         {/* Shareable Edit Link */}
         <div className="space-y-4">
+          {!isCloud ? (
+            <p className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3.5 text-sm text-amber-200">
+              This list is saved only in this browser, so its links would not work for anyone else. Sign
+              in, then create a new list to share it with friends.
+            </p>
+          ) : (
+          <>
           <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3.5">
             <div className="mb-1.5 flex items-center justify-between">
               <span className="text-xs font-semibold uppercase tracking-wide text-indigo-300">
@@ -138,11 +145,6 @@ export function ShareModal({
                 )}
               </button>
             </div>
-            {!isCloud && (
-              <p className="mt-2 text-[11px] text-amber-300/90">
-                Local demo mode: connect Supabase to sync edits across different devices in real time.
-              </p>
-            )}
           </div>
 
           {/* Public View Link */}
@@ -193,6 +195,8 @@ export function ShareModal({
               </div>
             )}
           </div>
+          </>
+          )}
 
           {/* Account-Based Collaborator Invites */}
           {isCloud && isOwner && (
