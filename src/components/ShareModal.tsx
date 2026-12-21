@@ -8,6 +8,7 @@ import {
   updateListMeta,
 } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { generateShareCode } from '../lib/sampleData';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -59,6 +60,21 @@ export function ShareModal({
       setStatusMsg({
         type: 'err',
         text: err instanceof Error ? err.message : 'Failed to update visibility.',
+      });
+    }
+  };
+
+  const resetEditLink = async () => {
+    if (!confirm('Reset the edit link? Anyone using the current link will lose access.')) return;
+    const share_code = generateShareCode();
+    try {
+      await updateListMeta(list.id, { share_code }, isCloud);
+      onListUpdated({ share_code });
+      setStatusMsg({ type: 'ok', text: 'Edit link reset. Send the new link to friends who should keep access.' });
+    } catch (err) {
+      setStatusMsg({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Could not reset the edit link.',
       });
     }
   };
@@ -145,6 +161,14 @@ export function ShareModal({
                 )}
               </button>
             </div>
+            {isOwner && (
+              <button
+                onClick={resetEditLink}
+                className="mt-2 text-[11px] text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline"
+              >
+                Reset link (cuts off everyone using the current one)
+              </button>
+            )}
           </div>
 
           {/* Public View Link */}
@@ -205,6 +229,9 @@ export function ShareModal({
                 <Users className="h-3.5 w-3.5" />
                 Invite by Account Email
               </div>
+              <p className="mb-2 text-[11px] text-zinc-500">
+                They need to have signed in to SilverList once. If they haven't, send them the edit link instead.
+              </p>
               <form onSubmit={handleInvite} className="flex gap-2">
                 <input
                   type="email"

@@ -35,14 +35,17 @@ import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/sup
 import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
   createTierList,
+  declineLocalUpload,
   deleteTierList,
   deleteTierRow,
   fetchFullList,
   fetchMyLists,
+  getUploadableLocalLists,
   importAnimeEntries,
   removeItem,
   saveItemsOrder,
   updateListMeta,
+  uploadLocalList,
   upsertTier,
 } from './lib/storage';
 import { generateLocalId, matchTierIdForScore, TIER_COLOR_PRESETS } from './lib/sampleData';
@@ -129,6 +132,7 @@ export function App() {
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
   const channelRef = useRef<RealtimeChannel | null>(null);
+  const uploadOfferedForRef = useRef<string | null>(null);
   const guestColorRef = useRef<string>(
     PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
   );
@@ -291,6 +295,33 @@ export function App() {
     [showToast],
   );
 
+  // After sign-in, offer to move lists made while signed out into the account so they can be
+  // shared. Returns old local id -> new cloud id for the lists that were uploaded.
+  const offerLocalUpload = async (userId: string): Promise<Map<string, string>> => {
+    const moved = new Map<string, string>();
+    if (!isSupabaseConfigured || uploadOfferedForRef.current === userId) return moved;
+    uploadOfferedForRef.current = userId; // StrictMode runs this effect twice in dev
+
+    const local = getUploadableLocalLists();
+    if (local.length === 0) return moved;
+    const titles = local.map((l) => `• ${l.title}`).join('\n');
+    if (
+      !confirm(
+        `These lists are saved only in this browser:\n${titles}\n\nUpload them to your account so you can share them with friends?`,
+      )
+    ) {
+      declineLocalUpload(local.map((l) => l.id));
+      return moved;
+    }
+    try {
+      for (const l of local) moved.set(l.id, await uploadLocalList(l.id, userId));
+      showToast(`Uploaded ${moved.size} list${moved.size === 1 ? '' : 's'} to your account`);
+    } catch (err) {
+      showToast(getErrorMessage(err, 'Failed to upload a list; it is still saved in this browser.'), 'err');
+    }
+    return moved;
+  };
+
   // 2. Load lists & respond to hash route changes
   useEffect(() => {
     if (!authReady) return;
@@ -302,6 +333,12 @@ export function App() {
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
 
+      const moved = profile ? await offerLocalUpload(profile.id) : new Map<string, string>();
+      const routeListId = route.listId ? (moved.get(route.listId) ?? route.listId) : null;
+      if (routeListId && routeListId !== route.listId) {
+        window.history.replaceState(null, '', `#/list/${routeListId}`);
+      }
+
       const myLists = await fetchMyLists(profile?.id ?? null);
       if (!active) return;
       setLists(myLists);
@@ -309,8 +346,8 @@ export function App() {
       if (route.isWheel) {
         setActiveTab('wheel');
         setLoadingList(false);
-      } else if (route.listId) {
-        await openList(route.listId, route.shareCode);
+      } else if (routeListId) {
+        await openList(routeListId, route.shareCode);
       } else if (myLists.length > 0) {
         const preferred = myLists.find((l) => l.mode === activeMode) ?? myLists[0];
         await openList(preferred.id, null);
@@ -476,16 +513,20 @@ export function App() {
   // Cloud saves send only the cards whose tier or position changed, so a stale copy of the
   // list can't overwrite moves other collaborators made. localStorage needs the full list.
   const persistItems = (nextItems: TierItem[]) => {
-    if (!isCloud) {
-      saveItemsOrder(nextItems, false);
-      return;
+    const prevItems = items;
+    let toSave = nextItems;
+    if (isCloud) {
+      const prevById = new Map(prevItems.map((i) => [i.id, i]));
+      toSave = nextItems.filter((n) => {
+        const p = prevById.get(n.id);
+        return !p || p.tier_id !== n.tier_id || p.position !== n.position;
+      });
+      if (toSave.length === 0) return;
     }
-    const prevById = new Map(items.map((i) => [i.id, i]));
-    const changed = nextItems.filter((n) => {
-      const p = prevById.get(n.id);
-      return !p || p.tier_id !== n.tier_id || p.position !== n.position;
+    saveItemsOrder(toSave, isCloud).then(notifyPeers, (err) => {
+      setItems(prevItems);
+      showToast(getErrorMessage(err, 'Could not save your change, so it was undone.'), 'err');
     });
-    if (changed.length > 0) saveItemsOrder(changed, true).then(notifyPeers);
   };
 
   const handleItemsChange = (nextItems: TierItem[]) => {

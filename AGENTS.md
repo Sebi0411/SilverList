@@ -32,16 +32,22 @@ src/
     AmbientBackdrop.tsx                 # Fixed GPU-composited Edo cloud swirls, drifting motes, Yato vignette
     AuthModal.tsx                       # Google + AniList sign-in / link modal
     CardInspectModal.tsx                # Click-to-inspect modal with live AniList media details & quick-move
+    CurtainCallModal.tsx                # "Shrine" three.js 3D showcase of the list (lazy-loaded, large chunk)
+    EdoCanvas.tsx                       # Canvas particle layer: ambient petals + burst FX from canvasFx events
     Header.tsx                          # Brand + clickable Silver/Yato hanko seal, tabs, list switcher, auth
+    HoloCard.tsx                        # Cursor-tracked 3D tilt wrapper for anime cards
     ImportModal.tsx                     # AniList public / @me / sample pack import for tier lists
     RouletteModal.tsx                   # Odd Jobs Roulette modal for spinning unranked tier-list entries
     ShareModal.tsx                      # Shareable edit link + email collaborator invites
     TierBoard.tsx                       # Drag-and-drop board, debounced cross-tier preview, sticky Unranked Pool
+    TierColorPicker.tsx                 # HSV color picker for tier rows
     WheelPage.tsx                       # The Wheel™ tab: SVG wheel, Classic/Elimination, Plan to Watch pool
   lib/
     anilistAuth.ts                      # AniList OAuth2 redirect + callback handling
+    canvasFx.ts                         # Tiny pub/sub that lets any component trigger EdoCanvas bursts
+    curtainAudio.ts                     # Web Audio sounds for the Shrine / Curtain Call view
     sampleData.ts                       # Default manual/score tiers, sample anime, score matching
-    storage.ts                          # Supabase + localStorage repository & AniList GraphQL client/details cache
+    storage.ts                          # Supabase + localStorage repository, local-list upload on sign-in, AniList GraphQL client/details cache
     supabase.ts                         # Supabase client factory with `x-share-code` header support
     wheelSound.ts                       # Zero-dependency Web Audio synthesizer for Wheel tick & chime styles
 ```

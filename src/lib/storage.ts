@@ -263,7 +263,7 @@ export async function createTierList(
 
 export async function updateListMeta(
   listId: string,
-  patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public'>>,
+  patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public' | 'share_code'>>,
   isCloud: boolean,
 ): Promise<void> {
   if (isCloud && isSupabaseConfigured) {
@@ -300,6 +300,71 @@ export async function deleteTierList(listId: string, isCloud: boolean): Promise<
     LOCAL_ITEMS_KEY,
     readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.list_id !== listId),
   );
+}
+
+const DECLINED_UPLOAD_KEY = 'silverlist_declined_upload_ids';
+
+/** Lists made in this browser while signed out, minus the seeded demos and ones the user declined to upload. */
+export function getUploadableLocalLists(): TierList[] {
+  const declined = new Set(readLocal<string[]>(DECLINED_UPLOAD_KEY, []));
+  // shortcut: demo seeds are recognised by their "(Demo)" title suffix, so a renamed demo is offered too.
+  return readLocal<TierList[]>(LOCAL_LISTS_KEY, []).filter(
+    (l) => !l.title.endsWith('(Demo)') && !declined.has(l.id),
+  );
+}
+
+export function declineLocalUpload(listIds: string[]): void {
+  writeLocal(DECLINED_UPLOAD_KEY, [...readLocal<string[]>(DECLINED_UPLOAD_KEY, []), ...listIds]);
+}
+
+/**
+ * Copies a browser-only list (tiers + items) into the signed-in user's account and returns the
+ * new list id. The local copy is removed only after every insert succeeded.
+ */
+export async function uploadLocalList(listId: string, userId: string): Promise<string> {
+  const supabase = getSupabase();
+  if (!supabase) throw new Error('Supabase is not configured.');
+
+  const list = readLocal<TierList[]>(LOCAL_LISTS_KEY, []).find((l) => l.id === listId);
+  if (!list) throw new Error('Local list not found.');
+  const tiers = readLocal<TierRow[]>(LOCAL_TIERS_KEY, []).filter((t) => t.list_id === listId);
+  const items = readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []).filter((i) => i.list_id === listId);
+
+  const { data: created, error: listErr } = await supabase
+    .from('tier_lists')
+    .insert({ title: list.title, mode: list.mode, owner_id: userId, anilist_username: list.anilist_username })
+    .select('id')
+    .single();
+  if (listErr) throw listErr;
+  const newListId = (created as { id: string }).id;
+
+  const tierIds = new Map(tiers.map((t) => [t.id, generateLocalId()]));
+  try {
+    if (tiers.length > 0) {
+      const { error } = await supabase
+        .from('tiers')
+        .insert(tiers.map((t) => ({ ...t, id: tierIds.get(t.id), list_id: newListId })));
+      if (error) throw error;
+    }
+    if (items.length > 0) {
+      const { error } = await supabase.from('tier_items').insert(
+        items.map((i) => ({
+          ...i,
+          id: generateLocalId(),
+          list_id: newListId,
+          tier_id: i.tier_id ? (tierIds.get(i.tier_id) ?? null) : null,
+        })),
+      );
+      if (error) throw error;
+    }
+  } catch (err) {
+    // Don't leave a half-copied list behind; tiers/items cascade with it.
+    await supabase.from('tier_lists').delete().eq('id', newListId);
+    throw err;
+  }
+
+  await deleteTierList(listId, false);
+  return newListId;
 }
 
 export async function upsertTier(tier: TierRow, isCloud: boolean): Promise<TierRow> {
@@ -360,7 +425,7 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
     const { error } = await supabase
       .from('tier_items')
       .upsert(payload, { onConflict: 'id' });
-    if (error) console.error('Failed to persist item order:', error);
+    if (error) throw error;
     return;
   }
 
