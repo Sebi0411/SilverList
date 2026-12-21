@@ -1,7 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { RealtimeChannel } from '@supabase/supabase-js';
-import { Loader2, Sparkles, CheckCircle2, AlertTriangle, Trash2 } from 'lucide-react';
+import {
+  Loader2,
+  Sparkles,
+  CheckCircle2,
+  AlertTriangle,
+  Trash2,
+  UploadCloud,
+  Undo2,
+  X,
+} from 'lucide-react';
 import type {
   AniListAnimeEntry,
   AppTab,
@@ -14,7 +23,6 @@ import type {
 } from './types';
 import { Header } from './components/Header';
 import { TierBoard } from './components/TierBoard';
-import { WheelPage } from './components/WheelPage';
 import { AuthModal } from './components/AuthModal';
 import { ShareModal } from './components/ShareModal';
 import { ImportModal } from './components/ImportModal';
@@ -31,8 +39,11 @@ import {
 } from './lib/wheelSound';
 
 const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
+const WheelPage = lazy(() =>
+  import('./components/WheelPage').then((m) => ({ default: m.WheelPage })),
+);
 import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
-import { handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
+import { consumeOAuthReturnHash, handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
 import {
   createTierList,
   declineLocalUpload,
@@ -47,8 +58,14 @@ import {
   updateListMeta,
   uploadLocalList,
   upsertTier,
+  upsertTiers,
 } from './lib/storage';
-import { generateLocalId, matchTierIdForScore, TIER_COLOR_PRESETS } from './lib/sampleData';
+import {
+  generateLocalId,
+  matchTierIdForScore,
+  reconcileDefaultScoreTiers,
+  TIER_COLOR_PRESETS,
+} from './lib/sampleData';
 
 interface ParsedHashRoute {
   isWheel: boolean;
@@ -101,17 +118,32 @@ export function App() {
   const [tiers, setTiers] = useState<TierRow[]>([]);
   const [items, setItems] = useState<TierItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [listLoadError, setListLoadError] = useState<string | null>(null);
 
   const [shareCodeInUrl, setShareCodeInUrl] = useState<string | null>(null);
   const [activeListIsCloud, setActiveListIsCloud] = useState(false);
+  const [activeListCanEdit, setActiveListCanEdit] = useState(true);
   const [presenceMembers, setPresenceMembers] = useState<PresenceMember[]>([]);
-  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [toast, setToast] = useState<{
+    id: number;
+    type: 'ok' | 'err';
+    text: string;
+    action?: { label: string; onClick: () => void };
+  } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const profileIdRef = useRef<string | null>(null);
+  profileIdRef.current = profile?.id ?? null;
+  const itemsRef = useRef<TierItem[]>(items);
+  itemsRef.current = items;
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [linkAniListOnly, setLinkAniListOnly] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [curtainCallOpen, setCurtainCallOpen] = useState(false);
+  const [pendingLocalUploads, setPendingLocalUploads] = useState<TierList[]>([]);
+  const [uploadingLocalLists, setUploadingLocalLists] = useState(false);
+  const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
   const [yatoMode, setYatoMode] = useState<boolean>(() => {
     try {
       return localStorage.getItem('silverlist_yato_mode') === '1';
@@ -132,15 +164,28 @@ export function App() {
 
   const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const uploadOfferedForRef = useRef<string | null>(null);
   const guestColorRef = useRef<string>(
     PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
   );
 
-  const showToast = useCallback((text: string, type: 'ok' | 'err' = 'ok') => {
-    setToast({ text, type });
-    setTimeout(() => setToast((cur) => (cur?.text === text ? null : cur)), 3200);
-  }, []);
+  const showToast = useCallback(
+    (
+      text: string,
+      type: 'ok' | 'err' = 'ok',
+      action?: { label: string; onClick: () => void },
+    ) => {
+      const id = Date.now() + Math.random();
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToast({ id, text, type, action });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((cur) => (cur?.id === id ? null : cur));
+        toastTimerRef.current = null;
+      }, action ? 5500 : 3200);
+    },
+    [],
+  );
 
   // A list is "cloud" only if it was actually loaded from Supabase; a ?share= URL alone
   // must not make a localStorage-only list look live.
@@ -164,9 +209,8 @@ export function App() {
     if (!isCloud || !activeList) return false;
     if (profile && activeList.owner_id === profile.id) return false;
     if (shareCodeInUrl && activeList.share_code === shareCodeInUrl) return false;
-    if (profile) return false;
-    return activeList.is_public;
-  }, [isCloud, activeList, profile, shareCodeInUrl]);
+    return !activeListCanEdit;
+  }, [isCloud, activeList, profile, shareCodeInUrl, activeListCanEdit]);
 
   const loadProfile = useCallback(
     async (
@@ -239,6 +283,7 @@ export function App() {
       if (supabase) {
         const { data } = await supabase.auth.getSession();
         if (data.session?.user && mounted) {
+          profileIdRef.current = data.session.user.id;
           await loadProfile(
             data.session.user.id,
             data.session.user.email,
@@ -249,15 +294,27 @@ export function App() {
         supabase.auth.onAuthStateChange((_event, session) => {
           if (!mounted) return;
           if (session?.user) {
+            profileIdRef.current = session.user.id;
             loadProfile(
               session.user.id,
               session.user.email,
               session.user.user_metadata,
             );
           } else {
+            profileIdRef.current = null;
             setProfile(null);
           }
         });
+      }
+
+      // Restore any in-app route (e.g. a shared list link) stashed before an OAuth redirect.
+      const returnHash = consumeOAuthReturnHash();
+      if (
+        returnHash &&
+        !window.location.hash.startsWith('#/list/') &&
+        !window.location.hash.startsWith('#/wheel')
+      ) {
+        window.history.replaceState(null, '', returnHash);
       }
 
       if (mounted) setAuthReady(true);
@@ -272,18 +329,24 @@ export function App() {
   const openList = useCallback(
     async (listId: string, shareCode: string | null = null) => {
       setLoadingList(true);
+      setListLoadError(null);
       setShareCodeHeader(shareCode);
       try {
-        const full = await fetchFullList(listId, shareCode);
+        const full = await fetchFullList(listId, shareCode, profileIdRef.current);
         if (!full) {
+          setListLoadError(
+            'This list could not be opened — it may have been deleted, made private, or its share link was reset.',
+          );
           showToast('List not found or you do not have access.', 'err');
           setActiveList(null);
+          setActiveListCanEdit(false);
           setTiers([]);
           setItems([]);
           return;
         }
         setActiveList(full.list);
         setActiveListIsCloud(full.isCloud);
+        setActiveListCanEdit(full.canEdit);
         setActiveMode(full.list.mode);
         setActiveTab(full.list.mode);
         setTiers(full.tiers);
@@ -295,31 +358,78 @@ export function App() {
     [showToast],
   );
 
-  // After sign-in, offer to move lists made while signed out into the account so they can be
-  // shared. Returns old local id -> new cloud id for the lists that were uploaded.
-  const offerLocalUpload = async (userId: string): Promise<Map<string, string>> => {
-    const moved = new Map<string, string>();
-    if (!isSupabaseConfigured || uploadOfferedForRef.current === userId) return moved;
-    uploadOfferedForRef.current = userId; // StrictMode runs this effect twice in dev
+  // Reset inline delete-list confirmation when switching lists or after a short timeout.
+  useEffect(() => {
+    setConfirmDeleteListId(null);
+  }, [activeList?.id]);
 
-    const local = getUploadableLocalLists();
-    if (local.length === 0) return moved;
-    const titles = local.map((l) => `• ${l.title}`).join('\n');
-    if (
-      !confirm(
-        `These lists are saved only in this browser:\n${titles}\n\nUpload them to your account so you can share them with friends?`,
-      )
-    ) {
-      declineLocalUpload(local.map((l) => l.id));
-      return moved;
+  useEffect(() => {
+    if (!confirmDeleteListId) return;
+    const timer = window.setTimeout(() => setConfirmDeleteListId(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDeleteListId]);
+
+  const handleUploadPendingLocalLists = async () => {
+    if (!profile || pendingLocalUploads.length === 0 || uploadingLocalLists) return;
+    setUploadingLocalLists(true);
+    const moved = new Map<string, string>();
+    const failed: TierList[] = [];
+    let firstError: unknown = null;
+
+    for (const localList of pendingLocalUploads) {
+      try {
+        const newId = await uploadLocalList(localList.id, profile.id);
+        moved.set(localList.id, newId);
+      } catch (err) {
+        failed.push(localList);
+        if (!firstError) firstError = err;
+      }
     }
-    try {
-      for (const l of local) moved.set(l.id, await uploadLocalList(l.id, userId));
+
+    setPendingLocalUploads(failed);
+
+    if (moved.size > 0) {
+      const myLists = await fetchMyLists(profile.id);
+      setLists(myLists);
+
+      const activeMovedId = activeList ? moved.get(activeList.id) : undefined;
+      if (activeMovedId) {
+        window.history.replaceState(null, '', `#/list/${activeMovedId}`);
+        await openList(activeMovedId, null);
+      } else if (!activeList && activeTab !== 'wheel' && myLists.length > 0) {
+        const preferred = myLists.find((l) => l.mode === activeMode) ?? myLists[0];
+        window.history.replaceState(null, '', `#/list/${preferred.id}`);
+        await openList(preferred.id, null);
+      }
+
       showToast(`Uploaded ${moved.size} list${moved.size === 1 ? '' : 's'} to your account`);
-    } catch (err) {
-      showToast(getErrorMessage(err, 'Failed to upload a list; it is still saved in this browser.'), 'err');
     }
-    return moved;
+
+    if (firstError) {
+      showToast(
+        getErrorMessage(firstError, 'Failed to upload a list; it is still saved in this browser.'),
+        'err',
+      );
+    }
+
+    setUploadingLocalLists(false);
+  };
+
+  const handleDismissPendingLocalUploads = () => {
+    if (pendingLocalUploads.length === 0) return;
+    declineLocalUpload(pendingLocalUploads.map((l) => l.id));
+    setPendingLocalUploads([]);
+  };
+
+  const handleUploadSingleLocalList = async (listId: string) => {
+    if (!profile) return;
+    const newId = await uploadLocalList(listId, profile.id);
+    setPendingLocalUploads((prev) => prev.filter((l) => l.id !== listId));
+    const myLists = await fetchMyLists(profile.id);
+    setLists(myLists);
+    window.history.replaceState(null, '', `#/list/${newId}`);
+    await openList(newId, null);
+    showToast('Uploaded list to your account');
   };
 
   // 2. Load lists & respond to hash route changes
@@ -333,12 +443,13 @@ export function App() {
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
 
-      const moved = profile ? await offerLocalUpload(profile.id) : new Map<string, string>();
-      const routeListId = route.listId ? (moved.get(route.listId) ?? route.listId) : null;
-      if (routeListId && routeListId !== route.listId) {
-        window.history.replaceState(null, '', `#/list/${routeListId}`);
+      if (profile && isSupabaseConfigured) {
+        setPendingLocalUploads(getUploadableLocalLists());
+      } else {
+        setPendingLocalUploads([]);
       }
 
+      const routeListId = route.listId;
       const myLists = await fetchMyLists(profile?.id ?? null);
       if (!active) return;
       setLists(myLists);
@@ -398,10 +509,16 @@ export function App() {
       // shortcut: a refetch that lands just after a local drag can briefly show the pre-drag
       // order on this screen (the DB is correct); add a local-edit counter guard if it's noticed.
       .on('broadcast', { event: 'changed' }, async () => {
-        const [tiersRes, itemsRes] = await Promise.all([
+        const [listRes, tiersRes, itemsRes] = await Promise.all([
+          supabase.from('tier_lists').select('title, is_public').eq('id', activeList.id).maybeSingle(),
           supabase.from('tiers').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
           supabase.from('tier_items').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
         ]);
+        if (listRes.data) {
+          const patch = listRes.data as Pick<TierList, 'title' | 'is_public'>;
+          setActiveList((prev) => (prev && prev.id === activeList.id ? { ...prev, ...patch } : prev));
+          setLists((prev) => prev.map((l) => (l.id === activeList.id ? { ...l, ...patch } : l)));
+        }
         if (tiersRes.data) setTiers(tiersRes.data as TierRow[]);
         if (itemsRes.data) setItems(itemsRes.data as TierItem[]);
       })
@@ -432,6 +549,7 @@ export function App() {
       playTabSwitch();
     }
     setActiveTab(tab);
+    setListLoadError(null);
     if (tab === 'wheel') {
       if (!window.location.hash.startsWith('#/wheel')) {
         window.location.hash = '#/wheel';
@@ -442,9 +560,16 @@ export function App() {
     setActiveMode(tab);
     const matching = lists.find((l) => l.mode === tab);
     if (matching) {
-      window.location.hash = `#/list/${matching.id}`;
-      await openList(matching.id, null);
+      const targetHash = `#/list/${matching.id}`;
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      } else {
+        setShareCodeInUrl(null);
+        await openList(matching.id, null);
+      }
     } else {
+      setShareCodeInUrl(null);
+      setShareCodeHeader(null);
       setActiveList(null);
       setTiers([]);
       setItems([]);
@@ -453,8 +578,14 @@ export function App() {
   };
 
   const handleSelectList = async (listId: string) => {
-    window.location.hash = `#/list/${listId}`;
-    await openList(listId, null);
+    setListLoadError(null);
+    const targetHash = `#/list/${listId}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    } else {
+      setShareCodeInUrl(null);
+      await openList(listId, null);
+    }
   };
 
   const handleCreateList = async (mode: ListMode) => {
@@ -462,14 +593,18 @@ export function App() {
       mode === 'anilist_score' ? 'AniList Score Ranking' : 'New Anime Tier List';
     try {
       const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
+      setListLoadError(null);
+      setShareCodeInUrl(null);
+      setShareCodeHeader(null);
       setLists((prev) => [full.list, ...prev]);
       setActiveList(full.list);
       setActiveListIsCloud(full.isCloud);
+      setActiveListCanEdit(full.canEdit);
       setActiveMode(mode);
       setActiveTab(mode);
       setTiers(full.tiers);
       setItems([]);
-      window.location.hash = `#/list/${full.list.id}`;
+      window.history.replaceState(null, '', `#/list/${full.list.id}`);
       showToast(`Created "${full.list.title}"`);
     } catch (err) {
       const message =
@@ -484,20 +619,20 @@ export function App() {
   };
 
   const handleDeleteList = async (listId: string) => {
-    if (!confirm('Delete this tier list permanently?')) return;
+    setConfirmDeleteListId(null);
     try {
       await deleteTierList(listId, isCloud);
       const remaining = lists.filter((l) => l.id !== listId);
       setLists(remaining);
       const sameModeRemaining = remaining.filter((l) => l.mode === activeMode);
       if (sameModeRemaining.length > 0) {
+        window.history.replaceState(null, '', `#/list/${sameModeRemaining[0].id}`);
         await openList(sameModeRemaining[0].id, null);
-        window.location.hash = `#/list/${sameModeRemaining[0].id}`;
       } else {
         setActiveList(null);
         setTiers([]);
         setItems([]);
-        window.location.hash = '';
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
       }
       showToast('List deleted');
     } catch (err) {
@@ -590,13 +725,66 @@ export function App() {
   };
 
   const handleDeleteTier = async (tierId: string) => {
-    if (!confirm('Remove this tier? Anime inside will move to the Unranked pool.')) return;
+    const deletedTier = tiers.find((t) => t.id === tierId);
+    if (!deletedTier) return;
+
     const prevTiers = tiers;
     const prevItems = items;
+    const affectedItems = items.filter((i) => i.tier_id === tierId);
+    const affectedById = new Map(affectedItems.map((i) => [i.id, i]));
+    const cloudAtDelete = isCloud;
+
     setTiers((prev) => prev.filter((t) => t.id !== tierId));
     setItems((prev) => prev.map((i) => (i.tier_id === tierId ? { ...i, tier_id: null } : i)));
+
+    const deletePromise = deleteTierRow(tierId, cloudAtDelete);
+
+    const handleUndo = async () => {
+      setToast(null);
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+
+      // Wait for the in-flight delete to settle before re-inserting so it can't clobber the restore.
+      await deletePromise.catch(() => {});
+
+      const restoredAllItems = itemsRef.current.map((item) => {
+        const orig = affectedById.get(item.id);
+        return orig ? { ...item, tier_id: deletedTier.id, position: orig.position } : item;
+      });
+      const restoredAffected = restoredAllItems.filter((item) => affectedById.has(item.id));
+
+      setTiers((prev) =>
+        prev.some((t) => t.id === deletedTier.id)
+          ? prev
+          : [...prev, deletedTier].sort((a, b) => a.position - b.position),
+      );
+      setItems(restoredAllItems);
+
+      try {
+        await upsertTier(deletedTier, cloudAtDelete);
+        const itemsToPersist = cloudAtDelete ? restoredAffected : restoredAllItems;
+        if (itemsToPersist.length > 0) {
+          await saveItemsOrder(itemsToPersist, cloudAtDelete);
+        }
+        notifyPeers();
+        showToast(`Restored tier "${deletedTier.label}"`);
+      } catch (err) {
+        showToast(getErrorMessage(err, 'Could not restore tier.'), 'err');
+      }
+    };
+
+    showToast(
+      affectedItems.length > 0
+        ? `Removed "${deletedTier.label}" (${affectedItems.length} moved to Unranked)`
+        : `Removed tier "${deletedTier.label}"`,
+      'ok',
+      { label: 'Undo', onClick: () => void handleUndo() },
+    );
+
     try {
-      await deleteTierRow(tierId, isCloud);
+      await deletePromise;
       notifyPeers();
     } catch (err) {
       setTiers(prevTiers);
@@ -627,24 +815,75 @@ export function App() {
     }
   };
 
-  const handleAutoArrangeByScore = () => {
+  const handleAutoArrangeByScore = async () => {
+    if (!activeList) return;
+    const prevTiers = tiers;
+    const prevItems = items;
+
+    const {
+      tiers: nextTiers,
+      changed: tiersToSave,
+      restoredCount,
+    } = reconcileDefaultScoreTiers(activeList.id, tiers);
+
     const rearranged = items.map((item, idx) => ({
       ...item,
-      tier_id: matchTierIdForScore(item.user_score, tiers),
+      tier_id: matchTierIdForScore(item.user_score, nextTiers),
       position: idx,
     }));
+
+    setTiers(nextTiers);
     setItems(rearranged);
-    persistItems(rearranged);
     playCascadeArrange();
-    showToast('Re-arranged anime by AniList profile scores!');
+
+    let itemsToSave = rearranged;
+    if (isCloud) {
+      const prevById = new Map(prevItems.map((i) => [i.id, i]));
+      itemsToSave = rearranged.filter((n) => {
+        const p = prevById.get(n.id);
+        return !p || p.tier_id !== n.tier_id || p.position !== n.position;
+      });
+    }
+
+    try {
+      // Persist restored tiers first so new tier_ids exist before tier_items reference them.
+      if (tiersToSave.length > 0) {
+        await upsertTiers(tiersToSave, isCloud);
+      }
+      if (itemsToSave.length > 0) {
+        await saveItemsOrder(itemsToSave, isCloud);
+      }
+      if (tiersToSave.length > 0 || itemsToSave.length > 0) {
+        notifyPeers();
+      }
+      showToast(
+        restoredCount > 0
+          ? `Restored ${restoredCount} score tier${restoredCount === 1 ? '' : 's'} and re-arranged by AniList scores!`
+          : 'Re-arranged anime by AniList profile scores!',
+      );
+    } catch (err) {
+      setTiers(prevTiers);
+      setItems(prevItems);
+      showToast(getErrorMessage(err, 'Could not re-arrange by score.'), 'err');
+    }
   };
 
   const handleImport = async (entries: AniListAnimeEntry[], sourceUsername: string | null) => {
     if (!activeList) return;
+    let targetTiers = tiers;
+    if (activeList.mode === 'anilist_score') {
+      const { tiers: nextTiers, changed } = reconcileDefaultScoreTiers(activeList.id, tiers);
+      if (changed.length > 0) {
+        await upsertTiers(changed, isCloud);
+        setTiers(nextTiers);
+      }
+      targetTiers = nextTiers;
+    }
+
     const saved = await importAnimeEntries(
       activeList.id,
       entries,
-      tiers,
+      targetTiers,
       activeList.mode,
       isCloud,
     );
@@ -672,6 +911,7 @@ export function App() {
     }
     try {
       await updateListMeta(activeList.id, { title: cleanTitle }, isCloud);
+      notifyPeers();
     } catch (err) {
       showToast(getErrorMessage(err, 'Failed to save list title.'), 'err');
     }
@@ -780,6 +1020,90 @@ export function App() {
       />
 
       <main className="relative z-10 mx-auto w-full px-4 py-4 sm:px-8 lg:px-12 xl:px-16">
+        <AnimatePresence initial={false}>
+          {profile && isSupabaseConfigured && pendingLocalUploads.length > 0 && (
+            <motion.div
+              key="local-upload-banner"
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-[#0a0f1a]/95 px-4 py-2.5 shadow-[4px_4px_0px_rgba(0,0,0,0.65)]"
+              style={{ borderColor: 'var(--sl-accent-border)' }}
+            >
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5 text-sm">
+                <span
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border"
+                  style={{
+                    borderColor: 'var(--sl-accent-border)',
+                    backgroundColor: 'var(--sl-accent-bg)',
+                    color: 'var(--sl-accent-soft)',
+                  }}
+                >
+                  <UploadCloud className="h-4 w-4" />
+                </span>
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="font-semibold text-slate-100">
+                    {pendingLocalUploads.length === 1
+                      ? '1 list is saved only in this browser:'
+                      : `${pendingLocalUploads.length} lists are saved only in this browser:`}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {pendingLocalUploads.slice(0, 3).map((l) => (
+                      <span
+                        key={l.id}
+                        className="max-w-[200px] truncate rounded-md border border-white/12 bg-white/[0.05] px-2 py-0.5 text-xs font-medium text-slate-200"
+                        title={l.title}
+                      >
+                        {l.title}
+                      </span>
+                    ))}
+                    {pendingLocalUploads.length > 3 && (
+                      <span className="text-xs font-medium text-slate-400">
+                        +{pendingLocalUploads.length - 3} more
+                      </span>
+                    )}
+                  </div>
+                  <span className="hidden text-xs text-slate-400 sm:inline">
+                    Upload to sync &amp; share with friends.
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleUploadPendingLocalLists}
+                  disabled={uploadingLocalLists}
+                  className="btn-silver inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-60"
+                >
+                  {uploadingLocalLists ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <UploadCloud className="h-3.5 w-3.5" />
+                  )}
+                  {uploadingLocalLists
+                    ? 'Uploading...'
+                    : pendingLocalUploads.length === 1
+                      ? 'Upload to account'
+                      : 'Upload all'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDismissPendingLocalUploads}
+                  disabled={uploadingLocalLists}
+                  aria-label="Dismiss local lists upload notice"
+                  title="Dismiss"
+                  className="inline-flex items-center gap-1 rounded-lg border border-transparent px-2 py-1.5 text-xs font-semibold text-slate-400 transition hover:border-white/15 hover:bg-white/[0.06] hover:text-slate-100 disabled:opacity-50"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Dismiss</span>
+                </button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         <AnimatePresence mode="wait">
           {activeTab === 'wheel' ? (
             <motion.div
@@ -789,15 +1113,24 @@ export function App() {
               exit={{ opacity: 0, y: -8 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             >
-              <WheelPage
-                profile={profile}
-                yatoMode={yatoMode}
-                onShowToast={showToast}
-                onOpenLinkAniList={() => {
-                  setLinkAniListOnly(true);
-                  setAuthModalOpen(true);
-                }}
-              />
+              <Suspense
+                fallback={
+                  <div className="flex flex-col items-center justify-center py-24 text-slate-400">
+                    <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
+                    <p className="text-sm">Loading The Wheel™...</p>
+                  </div>
+                }
+              >
+                <WheelPage
+                  profile={profile}
+                  yatoMode={yatoMode}
+                  onShowToast={showToast}
+                  onOpenLinkAniList={() => {
+                    setLinkAniListOnly(true);
+                    setAuthModalOpen(true);
+                  }}
+                />
+              </Suspense>
             </motion.div>
           ) : loadingList ? (
             <motion.div
@@ -840,15 +1173,39 @@ export function App() {
                       className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-black uppercase tracking-tight text-white outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-2 focus:ring-white/25 sm:text-3xl"
                     />
                   </div>
-                  {!isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
-                    <button
-                      onClick={() => handleDeleteList(activeList.id)}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-400"
-                      title="Delete current list"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
+                  {isOwner && !isGuestShareSession && lists.some((l) => l.mode === activeMode) && (
+                    confirmDeleteListId === activeList.id ? (
+                      <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/45 bg-rose-500/12 px-2 py-1">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-rose-200">
+                          <AlertTriangle className="h-3.5 w-3.5 text-rose-400" />
+                          Delete permanently?
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteList(activeList.id)}
+                          className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-bold text-white transition hover:bg-rose-500"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteListId(null)}
+                          className="rounded-md px-2 py-1 text-xs font-semibold text-slate-300 transition hover:bg-white/10 hover:text-white"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteListId(activeList.id)}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-transparent px-2.5 py-1.5 text-xs font-semibold text-slate-500 transition hover:border-rose-500/35 hover:bg-rose-500/12 hover:text-rose-400"
+                        title="Delete current list"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    )
                   )}
                   {isGuestShareSession && (
                     <div className="inline-flex items-center gap-1.5 rounded-full border border-sky-300/35 bg-sky-400/10 px-3 py-1 text-xs font-medium text-sky-200">
@@ -898,46 +1255,111 @@ export function App() {
                 readOnly={readOnly}
               />
             </motion.div>
-          ) : (
-            <motion.div
-              key="tab-empty"
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0 }}
-              className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed py-24 text-center"
-            >
-              <h2
-                style={{ fontFamily: 'var(--font-display)' }}
-                className="text-xl font-black uppercase text-slate-100"
+          ) : (() => {
+            const modeLists = lists.filter((l) => l.mode === activeMode);
+
+            if (listLoadError) {
+              return (
+                <motion.div
+                  key="tab-unavailable"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
+                >
+                  <AlertTriangle className="mb-3 h-7 w-7 text-amber-400" />
+                  <h2
+                    style={{ fontFamily: 'var(--font-display)' }}
+                    className="text-xl font-black uppercase text-slate-100"
+                  >
+                    List unavailable
+                  </h2>
+                  <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError}</p>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCreateList(activeMode)}
+                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                    >
+                      {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            }
+
+            if (modeLists.length > 0) {
+              return (
+                <motion.div
+                  key="tab-select"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0 }}
+                  className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed px-6 py-24 text-center"
+                >
+                  <h2
+                    style={{ fontFamily: 'var(--font-display)' }}
+                    className="text-xl font-black uppercase text-slate-100"
+                  >
+                    Select a tier list
+                  </h2>
+                  <p className="mt-1 max-w-sm text-sm text-slate-400">
+                    Pick one of your tier lists from the bar above, or start a fresh one.
+                  </p>
+                  <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCreateList(activeMode)}
+                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                    >
+                      {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
+                    </button>
+                  </div>
+                </motion.div>
+              );
+            }
+
+            return (
+              <motion.div
+                key="tab-empty"
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                className="manga-panel silver-top-hairline flex flex-col items-center justify-center rounded-2xl border-dashed py-24 text-center"
               >
-                {activeMode === 'anilist_score'
-                  ? 'No auto-score tier lists yet'
-                  : 'No manual tier lists yet'}
-              </h2>
-              <p className="mt-1 max-w-sm text-sm text-slate-400">
-                {activeMode === 'anilist_score'
-                  ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
-                  : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
-              </p>
-              <div className="mt-5 flex flex-wrap justify-center gap-2">
-                {activeMode === 'manual' ? (
-                  <button
-                    onClick={() => handleCreateList('manual')}
-                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                  >
-                    New Manual Tier List
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => handleCreateList('anilist_score')}
-                    className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
-                  >
-                    New Auto-Score Tier List
-                  </button>
-                )}
-              </div>
-            </motion.div>
-          )}
+                <h2
+                  style={{ fontFamily: 'var(--font-display)' }}
+                  className="text-xl font-black uppercase text-slate-100"
+                >
+                  {activeMode === 'anilist_score'
+                    ? 'No auto-score tier lists yet'
+                    : 'No manual tier lists yet'}
+                </h2>
+                <p className="mt-1 max-w-sm text-sm text-slate-400">
+                  {activeMode === 'anilist_score'
+                    ? 'Create an auto-score tier list to automatically rank anime by AniList score.'
+                    : 'Create a manual tier list and import entries from AniList to drag into custom tiers.'}
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {activeMode === 'manual' ? (
+                    <button
+                      onClick={() => handleCreateList('manual')}
+                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                    >
+                      New Manual Tier List
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleCreateList('anilist_score')}
+                      className="btn-silver rounded-xl px-5 py-2.5 text-sm font-extrabold transition"
+                    >
+                      New Auto-Score Tier List
+                    </button>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })()}
         </AnimatePresence>
       </main>
 
@@ -953,9 +1375,22 @@ export function App() {
         list={activeList}
         isOwner={isOwner}
         isCloud={isCloud}
-        onListUpdated={(patch) =>
-          setActiveList((prev) => (prev ? { ...prev, ...patch } : prev))
-        }
+        readOnly={readOnly}
+        isSignedIn={Boolean(profile)}
+        onOpenAuth={() => {
+          setShareModalOpen(false);
+          setLinkAniListOnly(false);
+          setAuthModalOpen(true);
+        }}
+        onUploadLocalList={async () => {
+          if (activeList) {
+            await handleUploadSingleLocalList(activeList.id);
+          }
+        }}
+        onListUpdated={(patch) => {
+          setActiveList((prev) => (prev ? { ...prev, ...patch } : prev));
+          if (patch.is_public !== undefined) notifyPeers();
+        }}
       />
 
       <ImportModal
@@ -987,18 +1422,28 @@ export function App() {
 
       {toast && (
         <div
-          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl shadow-black/70 backdrop-blur-xl ${
+          className={`fixed right-5 bottom-5 z-50 flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-xs font-semibold shadow-2xl shadow-black/70 backdrop-blur-xl ${
             toast.type === 'ok'
               ? 'border-emerald-400/30 bg-[#0e121b]/95 text-emerald-300'
               : 'border-rose-400/30 bg-[#0e121b]/95 text-rose-300'
           }`}
         >
           {toast.type === 'ok' ? (
-            <CheckCircle2 className="h-4 w-4" />
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
           ) : (
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle className="h-4 w-4 shrink-0" />
           )}
-          {toast.text}
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              onClick={toast.action.onClick}
+              className="ml-1 inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-white/20"
+            >
+              <Undo2 className="h-3 w-3" />
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

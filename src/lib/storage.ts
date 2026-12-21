@@ -69,6 +69,8 @@ export interface FullListData {
   items: TierItem[];
   /** True only when the list was read from / written to Supabase, not localStorage. */
   isCloud: boolean;
+  /** True when the current caller has edit permission (owner, valid share code, editor collaborator, or local list). */
+  canEdit: boolean;
 }
 
 export function ensureLocalSeed(): TierList[] {
@@ -142,26 +144,60 @@ export async function fetchMyLists(userId: string | null): Promise<TierList[]> {
   const supabase = getSupabase();
   if (!supabase) return ensureLocalSeed();
 
-  const { data, error } = await supabase
-    .from('tier_lists')
-    .select('*')
-    .order('updated_at', { ascending: false });
+  // Explicitly filter to lists owned by the user or shared via account collaborator invites.
+  // An unfiltered select would also return unrelated public lists or the active ?share= guest list
+  // (which then fails RLS if clicked without its share code).
+  const [ownedRes, collabRes] = await Promise.all([
+    supabase
+      .from('tier_lists')
+      .select('*')
+      .eq('owner_id', userId)
+      .order('updated_at', { ascending: false }),
+    supabase.from('list_collaborators').select('list_id').eq('user_id', userId),
+  ]);
 
-  if (error) {
-    console.error('Error loading lists:', error);
+  if (ownedRes.error) {
+    console.error('Error loading lists:', ownedRes.error);
     return [];
   }
-  return (data ?? []) as TierList[];
+
+  const owned = (ownedRes.data ?? []) as TierList[];
+  if (collabRes.error || !collabRes.data || collabRes.data.length === 0) {
+    return owned;
+  }
+
+  const ownedIds = new Set(owned.map((l) => l.id));
+  const collabIds = collabRes.data
+    .map((row) => (row as { list_id: string }).list_id)
+    .filter((id) => !ownedIds.has(id));
+
+  if (collabIds.length === 0) return owned;
+
+  const { data: collabLists, error: collabListsErr } = await supabase
+    .from('tier_lists')
+    .select('*')
+    .in('id', collabIds)
+    .order('updated_at', { ascending: false });
+
+  if (collabListsErr || !collabLists) {
+    console.error('Error loading collaborated lists:', collabListsErr);
+    return owned;
+  }
+
+  return [...owned, ...(collabLists as TierList[])].sort((a, b) =>
+    b.updated_at.localeCompare(a.updated_at),
+  );
 }
 
 export async function fetchFullList(
   listId: string,
   shareCode?: string | null,
+  currentUserId?: string | null,
 ): Promise<FullListData | null> {
   if (isSupabaseConfigured) {
     const supabase = shareCode ? setShareCodeHeader(shareCode) : getSupabase();
     if (supabase) {
-      const [listRes, tiersRes, itemsRes] = await Promise.all([
+      const [listRes, tiersRes, itemsRes, collabRes] = await Promise.all([
         supabase.from('tier_lists').select('*').eq('id', listId).maybeSingle(),
         supabase.from('tiers').select('*').eq('list_id', listId).order('position', { ascending: true }),
         supabase
@@ -169,14 +205,30 @@ export async function fetchFullList(
           .select('*')
           .eq('list_id', listId)
           .order('position', { ascending: true }),
+        currentUserId
+          ? supabase
+              .from('list_collaborators')
+              .select('role')
+              .eq('list_id', listId)
+              .eq('user_id', currentUserId)
+              .maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
       ]);
 
       if (listRes.data) {
+        const list = listRes.data as TierList;
+        const collabRole = (collabRes.data as { role?: string } | null)?.role ?? null;
+        const canEdit = Boolean(
+          (currentUserId && list.owner_id === currentUserId) ||
+            (shareCode && list.share_code === shareCode) ||
+            collabRole === 'editor',
+        );
         return {
-          list: listRes.data as TierList,
+          list,
           tiers: (tiersRes.data ?? []) as TierRow[],
           items: (itemsRes.data ?? []) as TierItem[],
           isCloud: true,
+          canEdit,
         };
       }
     }
@@ -194,7 +246,7 @@ export async function fetchFullList(
     .filter((i) => i.list_id === listId)
     .sort((a, b) => a.position - b.position);
 
-  return { list, tiers, items, isCloud: false };
+  return { list, tiers, items, isCloud: false, canEdit: true };
 }
 
 export async function createTierList(
@@ -235,6 +287,7 @@ export async function createTierList(
       tiers: (tiersData ?? []) as TierRow[],
       items: [],
       isCloud: true,
+      canEdit: true,
     };
   }
 
@@ -258,7 +311,7 @@ export async function createTierList(
   writeLocal(LOCAL_LISTS_KEY, [list, ...readLocal<TierList[]>(LOCAL_LISTS_KEY, [])]);
   writeLocal(LOCAL_TIERS_KEY, [...readLocal<TierRow[]>(LOCAL_TIERS_KEY, []), ...tiers]);
 
-  return { list, tiers, items: [], isCloud: false };
+  return { list, tiers, items: [], isCloud: false, canEdit: true };
 }
 
 export async function updateListMeta(
@@ -382,6 +435,24 @@ export async function upsertTier(tier: TierRow, isCloud: boolean): Promise<TierR
     exists ? all.map((t) => (t.id === tier.id ? tier : t)) : [...all, tier],
   );
   return tier;
+}
+
+export async function upsertTiers(tiersToSave: TierRow[], isCloud: boolean): Promise<TierRow[]> {
+  if (tiersToSave.length === 0) return [];
+  if (isCloud && isSupabaseConfigured) {
+    const supabase = getSupabase()!;
+    const { data, error } = await supabase.from('tiers').upsert(tiersToSave).select('*');
+    if (error) throw error;
+    return (data ?? []) as TierRow[];
+  }
+
+  const all = readLocal<TierRow[]>(LOCAL_TIERS_KEY, []);
+  const byId = new Map(tiersToSave.map((t) => [t.id, t]));
+  const updated = all.map((t) => byId.get(t.id) ?? t);
+  const existingIds = new Set(all.map((t) => t.id));
+  const added = tiersToSave.filter((t) => !existingIds.has(t.id));
+  writeLocal(LOCAL_TIERS_KEY, [...updated, ...added]);
+  return tiersToSave;
 }
 
 export async function deleteTierRow(tierId: string, isCloud: boolean): Promise<void> {

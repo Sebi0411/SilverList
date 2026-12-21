@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { X, Link2, Sparkles, AlertCircle } from 'lucide-react';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
-import { isAniListOAuthConfigured, startAniListOAuth } from '../lib/anilistAuth';
+import {
+  isAniListOAuthConfigured,
+  startAniListOAuth,
+  stashOAuthReturnHash,
+} from '../lib/anilistAuth';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -12,6 +17,16 @@ interface AuthModalProps {
 export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState<'google' | 'anilist' | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -26,6 +41,7 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
 
     setLoading('google');
     try {
+      stashOAuthReturnHash();
       const redirectTo = `${window.location.origin}${window.location.pathname}`;
       const { error: authErr } = await supabase.auth.signInWithOAuth({
         provider: 'google',
@@ -58,25 +74,48 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 14 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+        className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
           aria-label="Close"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="mb-6">
-          <div className="mb-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2.5 py-1 text-xs font-medium text-indigo-300">
+          <div
+            className="mb-2.5 inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold"
+            style={{
+              borderColor: 'var(--sl-accent-border)',
+              backgroundColor: 'var(--sl-accent-bg)',
+              color: 'var(--sl-accent-soft)',
+            }}
+          >
             <Sparkles className="h-3.5 w-3.5" />
             {linkModeOnly ? 'Link Account' : 'Sync & Collaborate'}
           </div>
-          <h2 className="text-xl font-bold text-white">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-xl font-black uppercase tracking-tight text-white"
+          >
             {linkModeOnly ? 'Link your AniList account' : 'Sign in to SilverList'}
           </h2>
-          <p className="mt-1 text-sm text-zinc-400">
+          <p className="mt-1 text-sm text-slate-400">
             {linkModeOnly
               ? 'Connect AniList to one-click import your personal list, including private entries.'
               : 'Save lists in the cloud, sync across devices, and invite friends. Or edit directly with any shareable link.'}
@@ -94,7 +133,7 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
         )}
 
         {error && (
-          <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+          <div className="mb-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
             {error}
           </div>
         )}
@@ -102,9 +141,10 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
         <div className="space-y-3">
           {!linkModeOnly && (
             <button
+              type="button"
               onClick={handleGoogleLogin}
               disabled={loading !== null}
-              className="flex w-full items-center justify-center gap-3 rounded-xl border border-zinc-700 bg-white px-4 py-3 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-3 rounded-xl border border-white/20 bg-white px-4 py-3 text-sm font-bold text-slate-900 shadow-lg transition hover:bg-slate-100 disabled:opacity-60"
             >
               <svg className="h-5 w-5" viewBox="0 0 24 24" aria-hidden="true">
                 <path
@@ -129,9 +169,10 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
           )}
 
           <button
+            type="button"
             onClick={handleAniListLogin}
             disabled={loading !== null}
-            className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#152232] disabled:opacity-60"
+            className="flex w-full items-center justify-center gap-3 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#152232] disabled:opacity-60"
           >
             <span className="inline-flex h-5 w-5 items-center justify-center rounded bg-[#02a9ff] text-[10px] font-black text-white">
               AL
@@ -144,14 +185,14 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
           </button>
         </div>
 
-        <div className="mt-5 flex items-start gap-2 rounded-xl border border-zinc-800 bg-zinc-950/70 p-3 text-xs text-zinc-400">
-          <Link2 className="mt-0.5 h-4 w-4 shrink-0 text-indigo-400" />
+        <div className="mt-5 flex items-start gap-2 rounded-xl border border-white/[0.08] bg-[#060911]/85 p-3 text-xs text-slate-400">
+          <Link2 className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
           <p>
-            No account required to collaborate on a friend’s list—just open the{' '}
-            <span className="text-zinc-200">Shareable Edit Link</span> they send you.
+            No account required to collaborate on a friend&rsquo;s list—just open the{' '}
+            <span className="font-medium text-slate-200">Shareable Edit Link</span> they send you.
           </p>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

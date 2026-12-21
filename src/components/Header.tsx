@@ -92,7 +92,10 @@ export function Header({
   const modeLists = isWheelTab ? [] : lists.filter((l) => l.mode === activeTab);
 
   return (
-    <header className="sticky top-0 z-40 border-b-2 border-white/[0.1] bg-[#05070c]/92 backdrop-blur-xl">
+    <motion.header
+      layoutRoot
+      className="sticky top-0 z-40 border-b-2 border-white/[0.1] bg-[#05070c]/92 backdrop-blur-xl"
+    >
       <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:px-12 xl:px-16">
         {/* Brand Lockup — Bold Manga-Ink Crest + Clickable Yoshiwara Yato Seal */}
         <div className="flex items-center gap-3 lg:justify-self-start">
@@ -184,6 +187,7 @@ export function Header({
                 {active && (
                   <motion.span
                     layoutId="activeNavTabPlate"
+                    layoutDependency={activeTab}
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
                     className="accent-tab-active absolute inset-0 rounded-lg border"
                   />
@@ -387,11 +391,15 @@ export function Header({
                 <span className="kinetic-unskew inline-block">{l.title}</span>
               </button>
             ))}
-            {isGuestShareSession && activeList && !modeLists.some((l) => l.id === activeList.id) && (
-              <span className="accent-chip-active kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold">
-                <span className="kinetic-unskew inline-block">{activeList.title} (Shared)</span>
-              </span>
-            )}
+            {activeList &&
+              activeList.mode === activeTab &&
+              !modeLists.some((l) => l.id === activeList.id) && (
+                <span className="accent-chip-active kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold">
+                  <span className="kinetic-unskew inline-block">
+                    {activeList.title} {isGuestShareSession ? '(Shared)' : '(Public)'}
+                  </span>
+                </span>
+              )}
             <button
               onClick={() => onCreateList(activeTab)}
               className="kinetic-skew inline-flex items-center whitespace-nowrap rounded-md border border-dashed border-white/20 px-3 py-1 text-xs font-semibold text-slate-400 transition hover:border-white/40 hover:text-slate-100"
@@ -413,6 +421,6 @@ export function Header({
             'linear-gradient(90deg, transparent, var(--sl-hairline-mid) 50%, transparent)',
         }}
       />
-    </header>
+    </motion.header>
   );
 }

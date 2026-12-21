@@ -158,6 +158,54 @@ export function matchTierIdForScore(score: number, tiers: TierRow[]): string | n
   return null;
 }
 
+/**
+ * Ensures all default score tiers (S=10 .. F=1-4) exist in canonical order,
+ * preserving custom labels/colors on surviving score tiers and keeping any custom
+ * non-score tiers at the bottom. Returns the full next tier list plus only the
+ * rows that need to be inserted or have their position updated.
+ */
+export function reconcileDefaultScoreTiers(
+  listId: string,
+  currentTiers: TierRow[],
+): { tiers: TierRow[]; changed: TierRow[]; restoredCount: number } {
+  const defaults = createDefaultScoreTiers(listId);
+  const usedIds = new Set<string>();
+  const nextTiers: TierRow[] = [];
+  const changed: TierRow[] = [];
+  let restoredCount = 0;
+
+  defaults.forEach((def, idx) => {
+    const existing = currentTiers.find(
+      (t) => !usedIds.has(t.id) && t.score_min === def.score_min && t.score_max === def.score_max,
+    );
+    if (existing) {
+      usedIds.add(existing.id);
+      const updated = existing.position === idx ? existing : { ...existing, position: idx };
+      nextTiers.push(updated);
+      if (updated !== existing) changed.push(updated);
+    } else {
+      const created: TierRow = {
+        ...def,
+        id: generateLocalId(),
+        position: idx,
+      };
+      nextTiers.push(created);
+      changed.push(created);
+      restoredCount += 1;
+    }
+  });
+
+  currentTiers.forEach((t) => {
+    if (usedIds.has(t.id)) return;
+    const pos = nextTiers.length;
+    const updated = t.position === pos ? t : { ...t, position: pos };
+    nextTiers.push(updated);
+    if (updated !== t) changed.push(updated);
+  });
+
+  return { tiers: nextTiers, changed, restoredCount };
+}
+
 export function generateLocalId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
     return crypto.randomUUID();

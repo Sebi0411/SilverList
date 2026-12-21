@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { motion } from 'framer-motion';
 import { X, Download, Sparkles, User, Loader2 } from 'lucide-react';
 import type { AniListAnimeEntry, ListMode, UserProfile } from '../types';
 import { SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
@@ -28,6 +29,24 @@ export function ImportModal({
   const [status, setStatus] = useState<string>('completed');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Sync suggested username & clear stale error whenever the modal opens or defaults change
+  useEffect(() => {
+    if (!isOpen) return;
+    setError(null);
+    const suggested = defaultUsername ?? profile?.anilist_username ?? '';
+    setUsername((prev) => prev || suggested);
+  }, [isOpen, defaultUsername, profile?.anilist_username]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -87,18 +106,37 @@ export function ImportModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-      <div className="relative w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-900 p-6 shadow-2xl">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.16 }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.94, y: 14 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 420, damping: 30 }}
+        className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"
+          className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 transition hover:bg-white/10 hover:text-white"
+          aria-label="Close"
         >
           <X className="h-5 w-5" />
         </button>
 
         <div className="mb-5">
-          <h2 className="text-xl font-bold text-white">Import from AniList</h2>
-          <p className="mt-1 text-sm text-zinc-400">
+          <h2
+            style={{ fontFamily: 'var(--font-display)' }}
+            className="text-xl font-black uppercase tracking-tight text-white"
+          >
+            Import from AniList
+          </h2>
+          <p className="mt-1 text-sm text-slate-400">
             {mode === 'anilist_score'
               ? 'Entries are automatically normalized to 1–10 and arranged into score tiers.'
               : 'Entries are added to your Unranked pool so you can drag them into custom tiers.'}
@@ -106,11 +144,13 @@ export function ImportModal({
         </div>
 
         <div className="mb-4">
-          <label className="mb-1.5 block text-xs font-medium text-zinc-400">Watch Status Filter</label>
+          <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">
+            Watch Status Filter
+          </label>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value)}
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2 text-sm text-zinc-100 outline-none focus:border-indigo-500"
+            className="w-full rounded-xl border border-white/12 bg-[#060911] px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-white/35"
           >
             <option value="completed">Completed</option>
             <option value="current">Watching</option>
@@ -124,18 +164,23 @@ export function ImportModal({
         {/* One-click import if AniList account is linked */}
         {profile?.anilist_username && (
           <button
+            type="button"
             onClick={handleFetchMyAccount}
             disabled={loading}
-            className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#152232] disabled:opacity-60"
+            className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-[#02a9ff]/60 bg-[#0b1622] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#152232] disabled:opacity-60"
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <User className="h-4 w-4 text-[#02a9ff]" />}
+            {loading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <User className="h-4 w-4 text-[#02a9ff]" />
+            )}
             Import My AniList ({profile.anilist_username})
           </button>
         )}
 
         <form onSubmit={handleFetchPublic} className="space-y-3">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+            <label className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-400">
               Public AniList Username
             </label>
             <input
@@ -143,36 +188,36 @@ export function ImportModal({
               placeholder="e.g. Josh"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full rounded-xl border border-zinc-700 bg-zinc-950 px-3 py-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 outline-none focus:border-indigo-500"
+              className="w-full rounded-xl border border-white/12 bg-[#060911] px-3 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 outline-none transition focus:border-white/35"
             />
           </div>
 
           <button
             type="submit"
             disabled={loading || !username.trim()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-50"
+            className="btn-silver flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-extrabold transition disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
             Import Anime List
           </button>
         </form>
 
-        <p className="mt-2.5 text-[11px] text-zinc-500">
+        <p className="mt-2.5 text-[11px] text-slate-500">
           Public AniList imports work directly in the browser—even in Demo Mode.
         </p>
 
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200">
+          <div className="mt-4 rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200">
             {error}
           </div>
         )}
 
-        <div className="mt-5 flex flex-col gap-2 border-t border-zinc-800 pt-4">
+        <div className="mt-5 flex flex-col gap-2 border-t border-white/[0.08] pt-4">
           <button
             type="button"
             onClick={handleLoadSample}
             disabled={loading}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-700 bg-zinc-800/80 px-4 py-2 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-700"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.05] px-4 py-2 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-white/[0.1]"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
             Load Sample Anime Pack (12 popular titles)
@@ -185,13 +230,14 @@ export function ImportModal({
                 onClose();
                 onOpenLinkAniList();
               }}
-              className="text-center text-xs text-sky-400 hover:text-sky-300"
+              className="text-center text-xs font-medium transition hover:underline"
+              style={{ color: 'var(--sl-accent-soft)' }}
             >
-              Have a private list? Connect your AniList account →
+              Have a private list? Connect your AniList account &rarr;
             </button>
           )}
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

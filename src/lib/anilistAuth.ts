@@ -2,6 +2,30 @@ import { getSupabase } from './supabase';
 
 const OAUTH_STATE_KEY = 'silverlist_anilist_oauth_state';
 const OAUTH_MODE_KEY = 'silverlist_anilist_oauth_mode';
+const OAUTH_RETURN_HASH_KEY = 'silverlist_oauth_return_hash';
+
+/** Save the current in-app hash route (e.g. #/list/<id>?share=<code>) before an OAuth redirect. */
+export function stashOAuthReturnHash(): void {
+  try {
+    const hash = window.location.hash;
+    if (hash.startsWith('#/list/') || hash.startsWith('#/wheel')) {
+      sessionStorage.setItem(OAUTH_RETURN_HASH_KEY, hash);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+/** Consume and return any stashed in-app hash route from before an OAuth redirect. */
+export function consumeOAuthReturnHash(): string | null {
+  try {
+    const saved = sessionStorage.getItem(OAUTH_RETURN_HASH_KEY);
+    if (saved) sessionStorage.removeItem(OAUTH_RETURN_HASH_KEY);
+    return saved;
+  } catch {
+    return null;
+  }
+}
 
 export const anilistClientId = (import.meta.env.VITE_ANILIST_CLIENT_ID as string | undefined) ?? '';
 
@@ -32,6 +56,7 @@ export function startAniListOAuth(mode: 'login' | 'link' = 'login'): void {
   const state = generateState();
   const redirectUri = getAniListRedirectUri();
 
+  stashOAuthReturnHash();
   sessionStorage.setItem(OAUTH_STATE_KEY, state);
   sessionStorage.setItem(OAUTH_MODE_KEY, mode);
 
