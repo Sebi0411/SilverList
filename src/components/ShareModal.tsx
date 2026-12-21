@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import {
   X,
   Copy,
@@ -17,12 +17,13 @@ import {
 import type { Collaborator, TierList } from '../types';
 import {
   fetchCollaborators,
+  fetchShareCode,
   inviteCollaborator,
   removeCollaborator,
+  resetShareCode,
   updateListMeta,
 } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
-import { generateShareCode } from '../lib/sampleData';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -31,6 +32,7 @@ interface ShareModalProps {
   isOwner: boolean;
   isCloud: boolean;
   readOnly: boolean;
+  shareCodeFromUrl?: string | null;
   isSignedIn: boolean;
   onOpenAuth: () => void;
   onUploadLocalList: () => Promise<void>;
@@ -44,6 +46,7 @@ export function ShareModal({
   isOwner,
   isCloud,
   readOnly,
+  shareCodeFromUrl,
   isSignedIn,
   onOpenAuth,
   onUploadLocalList,
@@ -58,11 +61,63 @@ export function ShareModal({
   const [uploadingLocal, setUploadingLocal] = useState(false);
   const [confirmingReset, setConfirmingReset] = useState(false);
   const [resettingLink, setResettingLink] = useState(false);
+  const [shareCode, setShareCode] = useState<string | null>(null);
+  const [loadingShareCode, setLoadingShareCode] = useState(false);
+  const [shareCodeError, setShareCodeError] = useState<string | null>(null);
 
   useEffect(() => {
     setConfirmingReset(false);
     setStatusMsg(null);
+    setShareCodeError(null);
   }, [isOpen, list?.id]);
+
+  useEffect(() => {
+    if (!isOpen || !list) {
+      setShareCode(null);
+      setLoadingShareCode(false);
+      return;
+    }
+
+    if (!isCloud) {
+      setShareCode(list.share_code ?? null);
+      setLoadingShareCode(false);
+      return;
+    }
+
+    if (!isOwner) {
+      // Only echo back the code a guest already arrived with (never fetch it for viewers or non-link editors).
+      setShareCode(!readOnly && shareCodeFromUrl ? shareCodeFromUrl : null);
+      setLoadingShareCode(false);
+      return;
+    }
+
+    if (!isSupabaseConfigured) {
+      setShareCode(null);
+      setLoadingShareCode(false);
+      return;
+    }
+
+    let cancelled = false;
+    setLoadingShareCode(true);
+    setShareCodeError(null);
+    fetchShareCode(list.id, true)
+      .then((code) => {
+        if (!cancelled) setShareCode(code);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setShareCode(null);
+          setShareCodeError(err instanceof Error ? err.message : 'Could not load the edit link.');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingShareCode(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, list?.id, list?.share_code, isCloud, isOwner, readOnly, shareCodeFromUrl]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -87,7 +142,7 @@ export function ShareModal({
   if (!isOpen || !list) return null;
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
-  const editLink = `${baseUrl}#/list/${list.id}?share=${list.share_code}`;
+  const editLink = shareCode ? `${baseUrl}#/list/${list.id}?share=${shareCode}` : '';
   const viewLink = `${baseUrl}#/list/${list.id}`;
 
   const copyLink = async (link: string, type: 'edit' | 'view') => {
@@ -112,10 +167,12 @@ export function ShareModal({
 
   const resetEditLink = async () => {
     setResettingLink(true);
-    const share_code = generateShareCode();
     try {
-      await updateListMeta(list.id, { share_code }, isCloud);
-      onListUpdated({ share_code });
+      const newCode = await resetShareCode(list.id, isCloud);
+      setShareCode(newCode);
+      if (!isCloud) {
+        onListUpdated({ share_code: newCode });
+      }
       setConfirmingReset(false);
       setStatusMsg({
         type: 'ok',
@@ -173,14 +230,14 @@ export function ShareModal({
   };
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.16 }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <motion.div
+      <m.div
         initial={{ opacity: 0, scale: 0.94, y: 14 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 420, damping: 30 }}
@@ -251,8 +308,13 @@ export function ShareModal({
             </div>
           ) : (
             <>
-              {/* Shareable Edit Link — hidden from read-only viewers */}
-              {!readOnly && (
+              {/* Shareable Edit Link — visible to owners and guests holding a valid edit link */}
+              {!readOnly && !isOwner && !editLink && (
+                <div className="rounded-xl border border-white/[0.1] bg-[#060911]/75 p-3.5 text-xs text-slate-400">
+                  Only the list owner can view or reset the shareable edit link.
+                </div>
+              )}
+              {!readOnly && (isOwner || editLink) && (
                 <div
                   className="rounded-xl border p-3.5"
                   style={{
@@ -268,28 +330,40 @@ export function ShareModal({
                       Shareable Edit Link (Guest or Signed-in)
                     </span>
                   </div>
-                  <div className="flex gap-2">
-                    <input
-                      readOnly
-                      value={editLink}
-                      className="flex-1 rounded-lg border border-white/12 bg-[#060911] px-3 py-2 font-mono text-xs text-slate-200 outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => copyLink(editLink, 'edit')}
-                      className="btn-silver inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition"
-                    >
-                      {copiedType === 'edit' ? (
-                        <>
-                          <Check className="h-3.5 w-3.5" /> Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" /> Copy
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  {loadingShareCode ? (
+                    <div className="flex items-center gap-2 rounded-lg border border-white/12 bg-[#060911] px-3 py-2 text-xs text-slate-400">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Loading edit link...
+                    </div>
+                  ) : shareCodeError ? (
+                    <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                      {shareCodeError}
+                    </p>
+                  ) : (
+                    <div className="flex gap-2">
+                      <input
+                        readOnly
+                        value={editLink}
+                        className="flex-1 rounded-lg border border-white/12 bg-[#060911] px-3 py-2 font-mono text-xs text-slate-200 outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={!editLink}
+                        onClick={() => copyLink(editLink, 'edit')}
+                        className="btn-silver inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-extrabold transition disabled:opacity-50"
+                      >
+                        {copiedType === 'edit' ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" /> Copy
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                   {isOwner &&
                     (confirmingReset ? (
                       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-500/45 bg-rose-500/12 px-3 py-2">
@@ -457,7 +531,7 @@ export function ShareModal({
             </p>
           )}
         </div>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   );
 }

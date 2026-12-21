@@ -26,7 +26,8 @@ export interface TierList {
   anilist_username: string | null;
   owner_id: string | null;
   is_public: boolean;
-  share_code: string;
+  /** Present only for local (demo) lists; cloud share codes live in `tier_list_secrets` and are fetched via owner-only RPC. */
+  share_code?: string;
   created_at: string;
   updated_at: string;
 }

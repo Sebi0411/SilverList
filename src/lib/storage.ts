@@ -197,7 +197,7 @@ export async function fetchFullList(
   if (isSupabaseConfigured) {
     const supabase = shareCode ? setShareCodeHeader(shareCode) : getSupabase();
     if (supabase) {
-      const [listRes, tiersRes, itemsRes, collabRes] = await Promise.all([
+      const [listRes, tiersRes, itemsRes, canEditRes] = await Promise.all([
         supabase.from('tier_lists').select('*').eq('id', listId).maybeSingle(),
         supabase.from('tiers').select('*').eq('list_id', listId).order('position', { ascending: true }),
         supabase
@@ -205,24 +205,21 @@ export async function fetchFullList(
           .select('*')
           .eq('list_id', listId)
           .order('position', { ascending: true }),
-        currentUserId
-          ? supabase
-              .from('list_collaborators')
-              .select('role')
-              .eq('list_id', listId)
-              .eq('user_id', currentUserId)
-              .maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
+        supabase.rpc('can_edit_list', { target_list_id: listId }),
       ]);
 
+      if (listRes.error) {
+        throw listRes.error;
+      }
+
       if (listRes.data) {
+        if (tiersRes.error) throw tiersRes.error;
+        if (itemsRes.error) throw itemsRes.error;
+
         const list = listRes.data as TierList;
-        const collabRole = (collabRes.data as { role?: string } | null)?.role ?? null;
-        const canEdit = Boolean(
-          (currentUserId && list.owner_id === currentUserId) ||
-            (shareCode && list.share_code === shareCode) ||
-            collabRole === 'editor',
-        );
+        const canEdit = canEditRes.error
+          ? Boolean(currentUserId && list.owner_id === currentUserId)
+          : Boolean(canEditRes.data);
         return {
           list,
           tiers: (tiersRes.data ?? []) as TierRow[],
@@ -316,7 +313,7 @@ export async function createTierList(
 
 export async function updateListMeta(
   listId: string,
-  patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public' | 'share_code'>>,
+  patch: Partial<Pick<TierList, 'title' | 'anilist_username' | 'is_public'>>,
   isCloud: boolean,
 ): Promise<void> {
   if (isCloud && isSupabaseConfigured) {
@@ -331,6 +328,41 @@ export async function updateListMeta(
     l.id === listId ? { ...l, ...patch, updated_at: new Date().toISOString() } : l,
   );
   writeLocal(LOCAL_LISTS_KEY, next);
+}
+
+/** Fetches the list's secret share code (owner-only RPC for cloud lists). */
+export async function fetchShareCode(listId: string, isCloud: boolean): Promise<string | null> {
+  if (isCloud && isSupabaseConfigured) {
+    const supabase = getSupabase();
+    if (!supabase) return null;
+    const { data, error } = await supabase.rpc('get_share_code', { target_list_id: listId });
+    if (error) throw error;
+    return typeof data === 'string' && data.length > 0 ? data : null;
+  }
+
+  const list = readLocal<TierList[]>(LOCAL_LISTS_KEY, []).find((l) => l.id === listId);
+  return list?.share_code ?? null;
+}
+
+/** Rotates the list's secret share code (owner-only RPC for cloud lists). */
+export async function resetShareCode(listId: string, isCloud: boolean): Promise<string> {
+  if (isCloud && isSupabaseConfigured) {
+    const supabase = getSupabase()!;
+    const { data, error } = await supabase.rpc('reset_share_code', { target_list_id: listId });
+    if (error) throw error;
+    if (typeof data !== 'string' || data.length === 0) {
+      throw new Error('Server did not return a new share code.');
+    }
+    return data;
+  }
+
+  const newCode = generateShareCode();
+  const lists = readLocal<TierList[]>(LOCAL_LISTS_KEY, []);
+  const next = lists.map((l) =>
+    l.id === listId ? { ...l, share_code: newCode, updated_at: new Date().toISOString() } : l,
+  );
+  writeLocal(LOCAL_LISTS_KEY, next);
+  return newCode;
 }
 
 export async function deleteTierList(listId: string, isCloud: boolean): Promise<void> {
@@ -480,22 +512,12 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
 
   if (isCloud && isSupabaseConfigured) {
     const supabase = getSupabase()!;
-    const payload = items.map((item) => ({
+    const moves = items.map((item) => ({
       id: item.id,
-      list_id: item.list_id,
       tier_id: item.tier_id,
-      anilist_id: item.anilist_id,
-      title: item.title,
-      cover_url: item.cover_url,
-      user_score: item.user_score,
-      watch_status: item.watch_status,
-      episodes_watched: item.episodes_watched,
-      total_episodes: item.total_episodes,
       position: item.position,
     }));
-    const { error } = await supabase
-      .from('tier_items')
-      .upsert(payload, { onConflict: 'id' });
+    const { error } = await supabase.rpc('move_items', { moves });
     if (error) throw error;
     return;
   }

@@ -276,7 +276,23 @@ Deno.serve(async (req) => {
         );
       }
 
-      await adminClient
+      const existingAppMeta =
+        (userData.user.app_metadata as Record<string, unknown> | undefined) ?? {};
+      const { error: metaErr } = await adminClient.auth.admin.updateUserById(userId, {
+        app_metadata: {
+          ...existingAppMeta,
+          anilist_id: String(viewer.id),
+          anilist_username: viewer.name,
+        },
+      });
+      if (metaErr) {
+        return Response.json(
+          { error: `Failed to update AniList account link: ${metaErr.message}` },
+          { status: 500, headers: corsHeaders },
+        );
+      }
+
+      const { error: profileErr } = await adminClient
         .from('profiles')
         .update({
           anilist_id: viewer.id,
@@ -285,6 +301,12 @@ Deno.serve(async (req) => {
           updated_at: new Date().toISOString(),
         })
         .eq('id', userId);
+      if (profileErr) {
+        return Response.json(
+          { error: `Failed to update profile: ${profileErr.message}` },
+          { status: 500, headers: corsHeaders },
+        );
+      }
 
       return Response.json(
         {
@@ -297,30 +319,54 @@ Deno.serve(async (req) => {
       );
     }
 
-    // 3. Create or reuse a Supabase Auth user for this AniList account
+    // 3. Create or reuse a Supabase Auth user for this AniList account.
+    // SECURITY: Look up existing ownership ONLY from service-role-only `anilist_tokens`
+    // (never `profiles` or user-editable `user_metadata`).
     const syntheticEmail = `anilist_${viewer.id}@anilist.silverlist.local`;
     const userMetadata = {
       name: viewer.name,
       full_name: viewer.name,
       avatar_url: avatarUrl,
-      anilist_id: String(viewer.id),
-      anilist_username: viewer.name,
       provider: 'anilist',
     };
+    const anilistAppMeta = {
+      anilist_id: String(viewer.id),
+      anilist_username: viewer.name,
+    };
 
-    const { data: existingProfile } = await adminClient
-      .from('profiles')
-      .select('id')
+    const { data: existingToken } = await adminClient
+      .from('anilist_tokens')
+      .select('user_id')
       .eq('anilist_id', viewer.id)
+      .order('updated_at', { ascending: false })
+      .limit(1)
       .maybeSingle();
 
-    let targetUserId = existingProfile?.id ?? null;
+    let targetUserId: string | null = null;
+    let targetEmail: string = syntheticEmail;
+    let existingAppMeta: Record<string, unknown> = {};
+
+    if (existingToken?.user_id) {
+      const { data: existingUserRes } = await adminClient.auth.admin.getUserById(
+        existingToken.user_id,
+      );
+      if (existingUserRes?.user) {
+        targetUserId = existingUserRes.user.id;
+        targetEmail = existingUserRes.user.email ?? syntheticEmail;
+        existingAppMeta =
+          (existingUserRes.user.app_metadata as Record<string, unknown> | undefined) ?? {};
+      }
+    }
 
     if (!targetUserId) {
       const { data: created, error: createError } = await adminClient.auth.admin.createUser({
         email: syntheticEmail,
         email_confirm: true,
         user_metadata: userMetadata,
+        app_metadata: {
+          ...anilistAppMeta,
+          provider: 'anilist',
+        },
       });
 
       if (createError) {
@@ -328,19 +374,52 @@ Deno.serve(async (req) => {
           type: 'magiclink',
           email: syntheticEmail,
         });
-        if (linkErr || !linkAttempt.user) {
+        const attemptAppMeta =
+          (linkAttempt?.user?.app_metadata as Record<string, unknown> | undefined) ?? {};
+        const isOwnedSyntheticAccount =
+          attemptAppMeta.provider === 'anilist' ||
+          attemptAppMeta.anilist_id === String(viewer.id);
+
+        if (linkErr || !linkAttempt.user || !isOwnedSyntheticAccount) {
           return Response.json(
             { error: `Failed to create Supabase user for AniList: ${createError.message}` },
             { status: 500, headers: corsHeaders },
           );
         }
         targetUserId = linkAttempt.user.id;
+        targetEmail = linkAttempt.user.email ?? syntheticEmail;
+        existingAppMeta = attemptAppMeta;
       } else {
         targetUserId = created.user.id;
+        targetEmail = syntheticEmail;
+        existingAppMeta = { provider: 'anilist' };
       }
     }
 
-    await adminClient.auth.admin.updateUserById(targetUserId, { user_metadata: userMetadata });
+    const updatePayload: {
+      app_metadata: Record<string, unknown>;
+      user_metadata?: Record<string, unknown>;
+    } = {
+      app_metadata: {
+        ...existingAppMeta,
+        ...anilistAppMeta,
+      },
+    };
+    // Only refresh user_metadata for synthetic AniList accounts so linked Google profiles aren't overwritten.
+    if (targetEmail === syntheticEmail) {
+      updatePayload.user_metadata = userMetadata;
+    }
+
+    const { error: metaErr } = await adminClient.auth.admin.updateUserById(
+      targetUserId,
+      updatePayload,
+    );
+    if (metaErr) {
+      return Response.json(
+        { error: `Failed to update AniList account metadata: ${metaErr.message}` },
+        { status: 500, headers: corsHeaders },
+      );
+    }
 
     const { error: tokenSaveErr } = await adminClient.from('anilist_tokens').upsert({
       user_id: targetUserId,
@@ -360,7 +439,7 @@ Deno.serve(async (req) => {
     // 4. Generate one-time magiclink token_hash so client gets a real Supabase session
     const { data: linkData, error: linkError } = await adminClient.auth.admin.generateLink({
       type: 'magiclink',
-      email: syntheticEmail,
+      email: targetEmail,
     });
 
     if (linkError || !linkData.properties?.hashed_token) {
@@ -373,7 +452,7 @@ Deno.serve(async (req) => {
     return Response.json(
       {
         token_hash: linkData.properties.hashed_token,
-        email: syntheticEmail,
+        email: targetEmail,
         anilist_username: viewer.name,
         anilist_id: viewer.id,
         avatar_url: avatarUrl,

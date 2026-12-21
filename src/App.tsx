@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'framer-motion';
-import type { RealtimeChannel } from '@supabase/supabase-js';
+import { AnimatePresence, LazyMotion, m } from 'framer-motion';
 import {
   Loader2,
   Sparkles,
@@ -15,11 +14,9 @@ import type {
   AniListAnimeEntry,
   AppTab,
   ListMode,
-  PresenceMember,
   TierItem,
   TierList,
   TierRow,
-  UserProfile,
 } from './types';
 import { Header } from './components/Header';
 import { TierBoard } from './components/TierBoard';
@@ -29,6 +26,9 @@ import { ImportModal } from './components/ImportModal';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { EdoCanvas } from './components/EdoCanvas';
 import { emitCanvasBurst } from './lib/canvasFx';
+import { useAuth } from './hooks/useAuth';
+import { useListSync } from './hooks/useListSync';
+import { parseHashRoute } from './lib/hashRoute';
 import {
   isSoundMuted,
   playCascadeArrange,
@@ -38,12 +38,13 @@ import {
   subscribeSoundMuted,
 } from './lib/wheelSound';
 
+const loadMotionFeatures = () => import('./lib/motionFeatures').then((mod) => mod.default);
+
 const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
 const WheelPage = lazy(() =>
   import('./components/WheelPage').then((m) => ({ default: m.WheelPage })),
 );
-import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
-import { consumeOAuthReturnHash, handleAniListOAuthCallbackIfPresent } from './lib/anilistAuth';
+import { isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import {
   addAnimeToListsUnranked,
   addSingleAnimeItem,
@@ -69,25 +70,6 @@ import {
   reconcileDefaultScoreTiers,
   TIER_COLOR_PRESETS,
 } from './lib/sampleData';
-
-interface ParsedHashRoute {
-  isWheel: boolean;
-  listId: string | null;
-  shareCode: string | null;
-}
-
-function parseHashRoute(): ParsedHashRoute {
-  const hash = window.location.hash; // e.g. #/list/<uuid>?share=<code> or #/wheel?items=...
-  if (/^#\/wheel(?:\?.*)?$/.test(hash)) {
-    return { isWheel: true, listId: null, shareCode: null };
-  }
-  const match = hash.match(/^#\/list\/([^?]+)(?:\?(.*))?$/);
-  if (!match) return { isWheel: false, listId: null, shareCode: null };
-  const params = new URLSearchParams(match[2] ?? '');
-  return { isWheel: false, listId: match[1], shareCode: params.get('share') };
-}
-
-const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
 
 const GINTAMA_EPISODE_SUBTITLES = [
   'EP. 087 — Watchlists Are Like Strawberry Milk: Ignore Them Too Long And They Go Sour',
@@ -151,9 +133,6 @@ function getErrorMessage(err: unknown, fallback: string): string {
 }
 
 export function App() {
-  const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-
   const [lists, setLists] = useState<TierList[]>([]);
   const [activeMode, setActiveMode] = useState<ListMode>('manual');
   const [activeTab, setActiveTab] = useState<AppTab>(() =>
@@ -168,7 +147,6 @@ export function App() {
   const [shareCodeInUrl, setShareCodeInUrl] = useState<string | null>(null);
   const [activeListIsCloud, setActiveListIsCloud] = useState(false);
   const [activeListCanEdit, setActiveListCanEdit] = useState(true);
-  const [presenceMembers, setPresenceMembers] = useState<PresenceMember[]>([]);
   const [toast, setToast] = useState<{
     id: number;
     type: 'ok' | 'err';
@@ -176,8 +154,6 @@ export function App() {
     action?: { label: string; onClick: () => void };
   } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
-  const profileIdRef = useRef<string | null>(null);
-  profileIdRef.current = profile?.id ?? null;
   const itemsRef = useRef<TierItem[]>(items);
   itemsRef.current = items;
 
@@ -207,11 +183,7 @@ export function App() {
     Math.floor(Math.random() * GINTAMA_EPISODE_SUBTITLES.length),
   );
 
-  const clientIdRef = useRef<string>(generateLocalId().slice(0, 8));
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const guestColorRef = useRef<string>(
-    PRESENCE_COLORS[Math.floor(Math.random() * PRESENCE_COLORS.length)],
-  );
+  const openListReqIdRef = useRef<number>(0);
 
   const showToast = useCallback(
     (
@@ -231,6 +203,8 @@ export function App() {
     },
     [],
   );
+
+  const { profile, authReady, profileIdRef, handleSignOut } = useAuth({ showToast });
 
   // A list is "cloud" only if it was actually loaded from Supabase; a ?share= URL alone
   // must not make a localStorage-only list look live.
@@ -253,131 +227,35 @@ export function App() {
   const readOnly = useMemo(() => {
     if (!isCloud || !activeList) return false;
     if (profile && activeList.owner_id === profile.id) return false;
-    if (shareCodeInUrl && activeList.share_code === shareCodeInUrl) return false;
     return !activeListCanEdit;
-  }, [isCloud, activeList, profile, shareCodeInUrl, activeListCanEdit]);
+  }, [isCloud, activeList, profile, activeListCanEdit]);
 
-  const loadProfile = useCallback(
-    async (
-      userId: string,
-      email?: string | null,
-      metadata?: Record<string, unknown> | null,
-    ) => {
-      const supabase = getSupabase();
-      if (!supabase) return;
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) {
-        console.error('Failed to load profile:', error);
-      }
-
-      if (data) {
-        setProfile({ ...(data as UserProfile), email });
-      } else {
-        const metaName =
-          (metadata?.full_name as string | undefined) ??
-          (metadata?.name as string | undefined) ??
-          (metadata?.anilist_username as string | undefined) ??
-          email?.split('@')[0] ??
-          'User';
-        const metaAvatar =
-          (metadata?.avatar_url as string | undefined) ??
-          (metadata?.picture as string | undefined) ??
-          null;
-        const metaAniListId = metadata?.anilist_id ? Number(metadata.anilist_id) : null;
-        const metaAniListUsername = (metadata?.anilist_username as string | undefined) ?? null;
-
-        setProfile({
-          id: userId,
-          display_name: metaName,
-          avatar_url: metaAvatar,
-          anilist_id: metaAniListId,
-          anilist_username: metaAniListUsername,
-          email,
-        });
-      }
+  const handleRemoteListPatch = useCallback(
+    (listId: string, patch: Pick<TierList, 'title' | 'is_public'>) => {
+      setActiveList((prev) => (prev && prev.id === listId ? { ...prev, ...patch } : prev));
+      setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, ...patch } : l)));
     },
     [],
   );
 
-  // 1. Initialize Auth & handle AniList OAuth callback
-  useEffect(() => {
-    let mounted = true;
-    const init = async () => {
-      if (!isSupabaseConfigured) {
-        if (mounted) setAuthReady(true);
-        return;
-      }
-
-      const callbackResult = await handleAniListOAuthCallbackIfPresent();
-      if (callbackResult.handled && mounted) {
-        if (callbackResult.error) {
-          showToast(callbackResult.error, 'err');
-        } else if (callbackResult.linked) {
-          showToast(`Linked AniList account: ${callbackResult.anilistUsername}`);
-        } else {
-          showToast(`Signed in as ${callbackResult.anilistUsername} via AniList!`);
-        }
-      }
-
-      const supabase = getSupabase();
-      if (supabase) {
-        const { data } = await supabase.auth.getSession();
-        if (data.session?.user && mounted) {
-          profileIdRef.current = data.session.user.id;
-          await loadProfile(
-            data.session.user.id,
-            data.session.user.email,
-            data.session.user.user_metadata,
-          );
-        }
-
-        supabase.auth.onAuthStateChange((_event, session) => {
-          if (!mounted) return;
-          if (session?.user) {
-            profileIdRef.current = session.user.id;
-            loadProfile(
-              session.user.id,
-              session.user.email,
-              session.user.user_metadata,
-            );
-          } else {
-            profileIdRef.current = null;
-            setProfile(null);
-          }
-        });
-      }
-
-      // Restore any in-app route (e.g. a shared list link) stashed before an OAuth redirect.
-      const returnHash = consumeOAuthReturnHash();
-      if (
-        returnHash &&
-        !window.location.hash.startsWith('#/list/') &&
-        !window.location.hash.startsWith('#/wheel')
-      ) {
-        window.history.replaceState(null, '', returnHash);
-      }
-
-      if (mounted) setAuthReady(true);
-    };
-
-    init();
-    return () => {
-      mounted = false;
-    };
-  }, [loadProfile, showToast]);
+  const { presenceMembers, notifyPeers } = useListSync({
+    isCloud,
+    activeListId: activeList?.id ?? null,
+    profile,
+    onRemoteListPatch: handleRemoteListPatch,
+    onRemoteTiers: setTiers,
+    onRemoteItems: setItems,
+  });
 
   const openList = useCallback(
     async (listId: string, shareCode: string | null = null) => {
+      const reqId = ++openListReqIdRef.current;
       setLoadingList(true);
       setListLoadError(null);
       setShareCodeHeader(shareCode);
       try {
         const full = await fetchFullList(listId, shareCode, profileIdRef.current);
+        if (reqId !== openListReqIdRef.current) return;
         if (!full) {
           setListLoadError(
             'This list could not be opened — it may have been deleted, made private, or its share link was reset.',
@@ -396,8 +274,19 @@ export function App() {
         setActiveTab(full.list.mode);
         setTiers(full.tiers);
         setItems(full.items);
+      } catch (err) {
+        if (reqId !== openListReqIdRef.current) return;
+        const message = getErrorMessage(err, 'network or server error');
+        setListLoadError(`Could not load this list (${message}). Check your connection and try again.`);
+        showToast(`Failed to load list: ${message}`, 'err');
+        setActiveList(null);
+        setActiveListCanEdit(false);
+        setTiers([]);
+        setItems([]);
       } finally {
-        setLoadingList(false);
+        if (reqId === openListReqIdRef.current) {
+          setLoadingList(false);
+        }
       }
     },
     [showToast],
@@ -531,63 +420,8 @@ export function App() {
     };
   }, [authReady, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 3. Supabase Realtime + Presence
-  useEffect(() => {
-    if (!isCloud || !activeList) {
-      setPresenceMembers([]);
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) return;
-
-    const channel = supabase.channel(`silverlist:${activeList.id}`, {
-      config: { presence: { key: clientIdRef.current } },
-    });
-
-    // Peers announce saves over broadcast (not postgres_changes): Realtime's RLS check never
-    // sees a guest's x-share-code header, so guests would miss DB change events. Each client
-    // refetches with its own REST client, which does carry the share code. Broadcast doesn't
-    // echo to the sender, so no self-echo guard is needed.
-    channelRef.current = channel;
-    channel
-      // shortcut: a refetch that lands just after a local drag can briefly show the pre-drag
-      // order on this screen (the DB is correct); add a local-edit counter guard if it's noticed.
-      .on('broadcast', { event: 'changed' }, async () => {
-        const [listRes, tiersRes, itemsRes] = await Promise.all([
-          supabase.from('tier_lists').select('title, is_public').eq('id', activeList.id).maybeSingle(),
-          supabase.from('tiers').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
-          supabase.from('tier_items').select('*').eq('list_id', activeList.id).order('position', { ascending: true }),
-        ]);
-        if (listRes.data) {
-          const patch = listRes.data as Pick<TierList, 'title' | 'is_public'>;
-          setActiveList((prev) => (prev && prev.id === activeList.id ? { ...prev, ...patch } : prev));
-          setLists((prev) => prev.map((l) => (l.id === activeList.id ? { ...l, ...patch } : l)));
-        }
-        if (tiersRes.data) setTiers(tiersRes.data as TierRow[]);
-        if (itemsRes.data) setItems(itemsRes.data as TierItem[]);
-      })
-      .on('presence', { event: 'sync' }, () => {
-        const state = channel.presenceState<PresenceMember>();
-        setPresenceMembers(Object.values(state).flat());
-      })
-      .subscribe(async (status) => {
-        if (status === 'SUBSCRIBED') {
-          await channel.track({
-            clientId: clientIdRef.current,
-            name: profile?.display_name ?? profile?.anilist_username ?? 'Guest',
-            avatarUrl: profile?.avatar_url ?? null,
-            isGuest: !profile,
-            color: guestColorRef.current,
-          });
-        }
-      });
-
-    return () => {
-      if (channelRef.current === channel) channelRef.current = null;
-      supabase.removeChannel(channel);
-    };
-  }, [isCloud, activeList?.id, profile]);
+  // Tell other open clients to refetch after a save has landed.
+  // (Realtime sync & presence live in useListSync.)
 
   const handleTabChange = async (tab: AppTab) => {
     if (tab !== activeTab) {
@@ -596,6 +430,8 @@ export function App() {
     setActiveTab(tab);
     setListLoadError(null);
     if (tab === 'wheel') {
+      openListReqIdRef.current++;
+      setLoadingList(false);
       if (!window.location.hash.startsWith('#/wheel')) {
         window.location.hash = '#/wheel';
       }
@@ -613,6 +449,8 @@ export function App() {
         await openList(matching.id, null);
       }
     } else {
+      openListReqIdRef.current++;
+      setLoadingList(false);
       setShareCodeInUrl(null);
       setShareCodeHeader(null);
       setActiveList(null);
@@ -651,6 +489,8 @@ export function App() {
       mode === 'anilist_score' ? 'AniList Score Ranking' : 'New Anime Tier List';
     try {
       const full = await createTierList(defaultTitle, mode, profile?.id ?? null);
+      openListReqIdRef.current++;
+      setLoadingList(false);
       setListLoadError(null);
       setShareCodeInUrl(null);
       setShareCodeHeader(null);
@@ -703,10 +543,7 @@ export function App() {
     }
   };
 
-  // Tell other open clients to refetch after a save has landed.
-  const notifyPeers = () => {
-    channelRef.current?.send({ type: 'broadcast', event: 'changed', payload: {} });
-  };
+
 
   // Cloud saves send only the cards whose tier or position changed, so a stale copy of the
   // list can't overwrite moves other collaborators made. localStorage needs the full list.
@@ -1077,14 +914,8 @@ export function App() {
     }
   };
 
-  const handleSignOut = async () => {
-    const supabase = getSupabase();
-    if (supabase) await supabase.auth.signOut();
-    setProfile(null);
-    showToast('Signed out');
-  };
-
   return (
+    <LazyMotion strict features={loadMotionFeatures}>
     <div
       data-theme={yatoMode ? 'yato' : 'silver'}
       className="silverlist-canvas min-h-screen text-slate-100"
@@ -1150,10 +981,10 @@ export function App() {
         onSignOut={handleSignOut}
       />
 
-      <main className="relative z-10 mx-auto w-full px-4 py-4 sm:px-8 lg:px-12 xl:px-16">
+      <main className="relative z-10 mx-auto w-full px-4 py-4 pb-28 sm:px-8 lg:px-12 lg:pb-6 xl:px-16">
         <AnimatePresence initial={false}>
           {profile && isSupabaseConfigured && pendingLocalUploads.length > 0 && (
-            <motion.div
+            <m.div
               key="local-upload-banner"
               initial={{ opacity: 0, y: -10 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1231,13 +1062,13 @@ export function App() {
                   <span className="hidden sm:inline">Dismiss</span>
                 </button>
               </div>
-            </motion.div>
+            </m.div>
           )}
         </AnimatePresence>
 
         <AnimatePresence mode="wait">
           {activeTab === 'wheel' ? (
-            <motion.div
+            <m.div
               key="tab-wheel"
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1265,9 +1096,9 @@ export function App() {
                   }}
                 />
               </Suspense>
-            </motion.div>
+            </m.div>
           ) : loadingList ? (
-            <motion.div
+            <m.div
               key="tab-loading"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1276,9 +1107,9 @@ export function App() {
             >
               <Loader2 className="mb-3 h-7 w-7 animate-spin text-sky-300" />
               <p className="text-sm">Loading tier list...</p>
-            </motion.div>
+            </m.div>
           ) : activeList ? (
-            <motion.div
+            <m.div
               key={`tab-list-${activeList.id}`}
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1389,13 +1220,13 @@ export function App() {
                 onAddAnime={handleAddSingleAnime}
                 readOnly={readOnly}
               />
-            </motion.div>
+            </m.div>
           ) : (() => {
             const modeLists = lists.filter((l) => l.mode === activeMode);
 
             if (listLoadError) {
               return (
-                <motion.div
+                <m.div
                   key="tab-unavailable"
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1411,6 +1242,18 @@ export function App() {
                   </h2>
                   <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError}</p>
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {parseHashRoute().listId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const route = parseHashRoute();
+                          if (route.listId) void openList(route.listId, route.shareCode);
+                        }}
+                        className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
+                      >
+                        Try again
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCreateList(activeMode)}
@@ -1419,13 +1262,13 @@ export function App() {
                       {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
                     </button>
                   </div>
-                </motion.div>
+                </m.div>
               );
             }
 
             if (modeLists.length > 0) {
               return (
-                <motion.div
+                <m.div
                   key="tab-select"
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -1442,6 +1285,18 @@ export function App() {
                     Pick one of your tier lists from the bar above, or start a fresh one.
                   </p>
                   <div className="mt-5 flex flex-wrap justify-center gap-2">
+                    {parseHashRoute().listId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const route = parseHashRoute();
+                          if (route.listId) void openList(route.listId, route.shareCode);
+                        }}
+                        className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
+                      >
+                        Try again
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => handleCreateList(activeMode)}
@@ -1450,12 +1305,12 @@ export function App() {
                       {activeMode === 'manual' ? 'New Manual Tier List' : 'New Auto-Score Tier List'}
                     </button>
                   </div>
-                </motion.div>
+                </m.div>
               );
             }
 
             return (
-              <motion.div
+              <m.div
                 key="tab-empty"
                 initial={{ opacity: 0, y: 12 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1492,7 +1347,7 @@ export function App() {
                     </button>
                   )}
                 </div>
-              </motion.div>
+              </m.div>
             );
           })()}
         </AnimatePresence>
@@ -1511,6 +1366,7 @@ export function App() {
         isOwner={isOwner}
         isCloud={isCloud}
         readOnly={readOnly}
+        shareCodeFromUrl={shareCodeInUrl}
         isSignedIn={Boolean(profile)}
         onOpenAuth={() => {
           setShareModalOpen(false);
@@ -1582,6 +1438,7 @@ export function App() {
         </div>
       )}
     </div>
+    </LazyMotion>
   );
 }
 

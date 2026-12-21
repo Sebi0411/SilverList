@@ -76,6 +76,7 @@ npm run preview  # Preview production build locally
    - **Never** commit `.env` or put `ANILIST_CLIENT_SECRET`, `GOOGLE_CLIENT_SECRET`, or `SUPABASE_SERVICE_ROLE_KEY` in frontend code or `VITE_*` variables.
    - Client-side `VITE_*` values live in `.env` locally (modeled on `.env.example`) and in GitHub **Repository secrets** (not Environment secrets, since the `build` job in `deploy.yml` has no `environment:` block).
    - `anilist-auth` must be deployed with JWT verification disabled (`--no-verify-jwt`).
+   - Treat existing SQL migrations (e.g. `0001_init.sql`) as immutable — put all schema/policy/RPC changes in a new numbered migration file so deployed databases can upgrade cleanly.
 4. **Demo Mode & Local Persistence:**
    - Keep `localStorage` fallback working in `src/lib/storage.ts` when Supabase env vars are absent.
    - Wheel entries, Plan to Watch pool, last 5 recent spins, tick sound style, and Silver/Yato theme toggle are persisted in `localStorage`.

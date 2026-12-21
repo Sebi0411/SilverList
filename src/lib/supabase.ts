@@ -13,13 +13,8 @@ export const isSupabaseConfigured = Boolean(
 let activeShareCode: string | null = null;
 let clientInstance: SupabaseClient | null = null;
 
-function createConfiguredClient(shareCode: string | null): SupabaseClient | null {
+function createConfiguredClient(): SupabaseClient | null {
   if (!isSupabaseConfigured || !supabaseUrl || !supabaseAnonKey) return null;
-
-  const headers: Record<string, string> = {};
-  if (shareCode) {
-    headers['x-share-code'] = shareCode;
-  }
 
   return createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
@@ -28,7 +23,24 @@ function createConfiguredClient(shareCode: string | null): SupabaseClient | null
       detectSessionInUrl: true,
     },
     global: {
-      headers,
+      // Inject `x-share-code` dynamically on PostgREST calls so we only ever create one
+      // Supabase client (avoiding competing token refreshes and dropped auth listeners).
+      fetch: (input, init) => {
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (!activeShareCode || !url.includes('/rest/v1/')) {
+          return fetch(input, init);
+        }
+        const headers = new Headers(
+          init?.headers ?? (input instanceof Request ? input.headers : undefined),
+        );
+        headers.set('x-share-code', activeShareCode);
+        return fetch(input, { ...init, headers });
+      },
     },
   });
 }
@@ -36,7 +48,7 @@ function createConfiguredClient(shareCode: string | null): SupabaseClient | null
 export function getSupabase(): SupabaseClient | null {
   if (!isSupabaseConfigured) return null;
   if (!clientInstance) {
-    clientInstance = createConfiguredClient(activeShareCode);
+    clientInstance = createConfiguredClient();
   }
   return clientInstance;
 }
@@ -46,12 +58,8 @@ export function getSupabase(): SupabaseClient | null {
  * pass Supabase RLS checks for that specific list without needing to sign in.
  */
 export function setShareCodeHeader(shareCode: string | null): SupabaseClient | null {
-  if (shareCode === activeShareCode && clientInstance) {
-    return clientInstance;
-  }
   activeShareCode = shareCode;
-  clientInstance = createConfiguredClient(shareCode);
-  return clientInstance;
+  return getSupabase();
 }
 
 export function getActiveShareCode(): string | null {

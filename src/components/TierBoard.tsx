@@ -3,7 +3,8 @@ import {
   DndContext,
   DragOverlay,
   MeasuringStrategy,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   KeyboardSensor,
   pointerWithin,
   rectIntersection,
@@ -368,6 +369,7 @@ export function TierBoard({
   const [, setCollisionTick] = useState(0);
   const [search, setSearch] = useState('');
   const [unrankedSearch, setUnrankedSearch] = useState('');
+  const [mobilePoolOpen, setMobilePoolOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('all');
   const [colorMenuTierId, setColorMenuTierId] = useState<string | null>(null);
   const [colorAnchorEl, setColorAnchorEl] = useState<HTMLElement | null>(null);
@@ -479,7 +481,8 @@ export function TierBoard({
   };
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
 
@@ -1102,8 +1105,34 @@ export function TierBoard({
             })}
           </div>
 
-          {/* Unranked / Unscored Pool — Manga Panel Sticky Sidebar */}
-          <aside className="manga-panel silver-top-hairline flex flex-col overflow-hidden rounded-xl p-2.5 xl:sticky xl:top-[120px] xl:max-h-[calc(100vh-140px)] xl:w-[418px] xl:shrink-0">
+          {/* Unranked / Unscored Pool — sticky sidebar on desktop, slide-up bottom drawer on mobile */}
+          {!mobilePoolOpen && !activeId && (
+            <button
+              type="button"
+              onClick={() => setMobilePoolOpen(true)}
+              className="fixed right-4 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 inline-flex items-center gap-2 rounded-full border-2 bg-[#0a0e18]/96 px-4 py-2 text-xs font-extrabold text-slate-100 shadow-[0_10px_28px_rgba(0,0,0,0.85)] backdrop-blur-md transition active:scale-95 lg:bottom-4 xl:hidden"
+              style={{ borderColor: 'var(--sl-accent-border)' }}
+            >
+              <span>{mode === 'anilist_score' ? 'Unrated Pool' : 'Unranked Pool'}</span>
+              <span
+                className="rounded-full border px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                style={{
+                  borderColor: 'var(--sl-accent-border)',
+                  backgroundColor: 'var(--sl-accent-bg)',
+                  color: 'var(--sl-accent-soft)',
+                }}
+              >
+                {unrankedItems.length}
+              </span>
+            </button>
+          )}
+          <aside
+            className={`manga-panel silver-top-hairline flex flex-col overflow-hidden p-2.5 transition-transform duration-200 max-xl:fixed max-xl:inset-x-0 max-xl:bottom-[calc(4rem+env(safe-area-inset-bottom))] max-xl:z-30 max-xl:max-h-[58vh] max-xl:rounded-t-2xl max-xl:border-b-0 max-xl:shadow-[0_-18px_40px_rgba(0,0,0,0.88)] max-xl:lg:bottom-0 xl:sticky xl:top-[120px] xl:max-h-[calc(100vh-140px)] xl:w-[418px] xl:shrink-0 xl:rounded-xl ${
+              mobilePoolOpen && !activeId
+                ? 'max-xl:translate-y-0'
+                : 'max-xl:pointer-events-none max-xl:translate-y-full'
+            }`}
+          >
             <div className="mb-2 flex shrink-0 items-center justify-between border-b border-white/[0.06] px-1.5 pb-2">
               <div className="flex items-center gap-2">
                 <h3
@@ -1125,15 +1154,26 @@ export function TierBoard({
                     : unrankedItems.length}
                 </span>
               </div>
-              {items.length === 0 && !readOnly && (
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-slate-500 xl:hidden">Tap to rank • Hold to drag</span>
+                {items.length === 0 && !readOnly && (
+                  <button
+                    onClick={onOpenImport}
+                    className="text-xs font-medium hover:underline"
+                    style={{ color: 'var(--sl-accent-soft)' }}
+                  >
+                    Import →
+                  </button>
+                )}
                 <button
-                  onClick={onOpenImport}
-                  className="text-xs font-medium hover:underline"
-                  style={{ color: 'var(--sl-accent-soft)' }}
+                  type="button"
+                  onClick={() => setMobilePoolOpen(false)}
+                  aria-label="Close unranked pool drawer"
+                  className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-white xl:hidden"
                 >
-                  Import →
+                  <X className="h-4 w-4" />
                 </button>
-              )}
+              </div>
             </div>
             <div className="mb-2 shrink-0 px-1">
               <div className="relative">

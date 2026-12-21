@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import { X, Link2, Sparkles, AlertCircle } from 'lucide-react';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
 import {
@@ -74,14 +74,14 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
   };
 
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       transition={{ duration: 0.16 }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      <motion.div
+      <m.div
         initial={{ opacity: 0, scale: 0.94, y: 14 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 420, damping: 30 }}
@@ -192,7 +192,7 @@ export function AuthModal({ isOpen, onClose, linkModeOnly = false }: AuthModalPr
             <span className="font-medium text-slate-200">Shareable Edit Link</span> they send you.
           </p>
         </div>
-      </motion.div>
-    </motion.div>
+      </m.div>
+    </m.div>
   );
 }

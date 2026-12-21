@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { motion, AnimatePresence } from 'framer-motion';
+import { m, AnimatePresence } from 'framer-motion';
 import {
   X,
   Play,
@@ -1747,7 +1747,7 @@ export default function CurtainCallModal({
       <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex flex-col items-center gap-3 bg-gradient-to-t from-black/88 via-black/45 to-transparent px-4 pt-12 pb-5">
         <AnimatePresence mode="wait">
           {focusedEntry ? (
-            <motion.div
+            <m.div
               key={focusedEntry.item.id}
               initial={{ opacity: 0, y: 18, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1887,9 +1887,9 @@ export default function CurtainCallModal({
                   )}
                 </div>
               </div>
-            </motion.div>
+            </m.div>
           ) : (
-            <motion.div
+            <m.div
               key="overview-hint"
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
@@ -1903,13 +1903,13 @@ export default function CurtainCallModal({
               <span>Click any slab to inspect</span>
               <span className="text-slate-600">•</span>
               <span>Space resets view</span>
-            </motion.div>
+            </m.div>
           )}
         </AnimatePresence>
       </div>
 
       {/* Symmetric Kabuki Jōshiki-maku Curtain: Silver Soul opens, Yoshiwara Yato crimson closes */}
-      <motion.div
+      <m.div
         aria-hidden="true"
         initial={{ x: '0%' }}
         animate={{ x: curtainsParted ? '-104%' : '0%' }}
@@ -1924,7 +1924,7 @@ export default function CurtainCallModal({
           backgroundImage: isClosing ? YATO_CURTAIN_LEFT_BG : SILVER_CURTAIN_LEFT_BG,
         }}
       />
-      <motion.div
+      <m.div
         aria-hidden="true"
         initial={{ x: '0%' }}
         animate={{ x: curtainsParted ? '104%' : '0%' }}

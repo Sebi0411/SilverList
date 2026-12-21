@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import {
   Plus,
   Shuffle,
@@ -54,34 +54,7 @@ const PTW_USER_KEY = 'silverlist_ptw_user_v1';
 const WHEEL_PICKS_KEY = 'silverlist_wheel_picks_v1';
 const WHEEL_ANIME_MIME = 'application/x-silverlist-anime';
 
-// Curated rich jewel-toned Edo dark-mode slice palette (high contrast with crisp light text).
-// First 10 indices are preserved; additional shades maximize distinctness for larger wheels.
-const SLICE_PALETTE = [
-  '#b91c1c', // Edo crimson
-  '#1d4ed8', // Indigo sapphire
-  '#0f766e', // Deep jade teal
-  '#b45309', // Kintsugi ochre
-  '#7e22ce', // Royal wisteria
-  '#0369a1', // Haori cerulean
-  '#be185d', // Plum blossom
-  '#15803d', // Pine emerald
-  '#4338ca', // Midnight iris
-  '#c2410c', // Vermilion lantern
-  '#0e7490', // Deep cyan lacquer
-  '#a16207', // Antique bronze
-  '#9333ea', // Amethyst ink
-  '#047857', // Moss jade
-  '#9f1239', // Dark sakura wine
-  '#2563eb', // Cobalt wave
-  '#6d28d9', // Violet dusk
-  '#3f6212', // Matcha forest
-  '#86198f', // Deep orchid
-  '#9a3412', // Copper rust
-  '#155e75', // Slate harbor
-  '#4f46e5', // Twilight indigo
-  '#881337', // Burgundy silk
-  '#334155', // Steel slate
-];
+import { parseSharedEntriesFromHash, shuffleArray, SLICE_PALETTE } from '../lib/wheelUtils';
 
 /**
  * Picks `count` colors minimizing duplicates across `existing` (and `reserve`, e.g. eliminated
@@ -208,32 +181,7 @@ function describeWedgePath(
   ].join(' ');
 }
 
-function parseSharedEntriesFromHash(): WheelEntry[] | null {
-  try {
-    const hash = window.location.hash;
-    const match = hash.match(/^#\/wheel\?(.*)$/);
-    if (!match) return null;
-    const params = new URLSearchParams(match[1]);
-    const encoded = params.get('items');
-    if (!encoded) return null;
-    const decoded = decodeURIComponent(escape(atob(encoded)));
-    const parsed = JSON.parse(decoded);
-    if (!Array.isArray(parsed) || parsed.length === 0) return null;
-    return parsed
-      .filter((item): item is { l: string; w?: number; a?: number; c?: string } => Boolean(item?.l))
-      .slice(0, 60)
-      .map((item, idx) => ({
-        id: generateLocalId(),
-        label: String(item.l).slice(0, 120),
-        color: SLICE_PALETTE[idx % SLICE_PALETTE.length],
-        weight: Math.min(5, Math.max(1, Number(item.w ?? 1))),
-        anilist_id: item.a ? Number(item.a) : undefined,
-        cover_url: item.c ?? null,
-      }));
-  } catch {
-    return null;
-  }
-}
+
 
 export function WheelPage({
   profile,
@@ -244,11 +192,48 @@ export function WheelPage({
   onShowToast,
   onOpenLinkAniList,
 }: WheelPageProps) {
+  const [initialSharedEntries] = useState<WheelEntry[] | null>(() =>
+    parseSharedEntriesFromHash(),
+  );
+  const [isViewingSharedWheel, setIsViewingSharedWheel] = useState<boolean>(
+    () => Boolean(initialSharedEntries && initialSharedEntries.length > 0),
+  );
   const [entries, setEntries] = useState<WheelEntry[]>(() => {
-    const shared = parseSharedEntriesFromHash();
-    if (shared && shared.length > 0) return shared;
+    if (initialSharedEntries && initialSharedEntries.length > 0) return initialSharedEntries;
     return readStored<WheelEntry[]>(WHEEL_ENTRIES_KEY, DEFAULT_WHEEL_ENTRIES);
   });
+
+  // Load shared wheel links arriving while already on the Wheel tab without overwriting localStorage.
+  useEffect(() => {
+    const onHashChange = () => {
+      const shared = parseSharedEntriesFromHash();
+      if (shared && shared.length > 0) {
+        setEntries(shared);
+        setEliminatedEntries([]);
+        setIsViewingSharedWheel(true);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const handleSaveSharedWheel = () => {
+    try {
+      localStorage.setItem(WHEEL_ENTRIES_KEY, JSON.stringify(entries));
+    } catch {
+      // ignore quota errors
+    }
+    setIsViewingSharedWheel(false);
+    window.history.replaceState(null, '', '#/wheel');
+    onShowToast('Saved shared wheel as your wheel!');
+  };
+
+  const handleDismissSharedWheel = () => {
+    setEntries(readStored<WheelEntry[]>(WHEEL_ENTRIES_KEY, DEFAULT_WHEEL_ENTRIES));
+    setEliminatedEntries([]);
+    setIsViewingSharedWheel(false);
+    window.history.replaceState(null, '', '#/wheel');
+  };
 
   const [ptwPool, setPtwPool] = useState<AniListAnimeEntry[]>(() =>
     readStored<AniListAnimeEntry[]>(PTW_POOL_KEY, []),
@@ -369,14 +354,15 @@ export function WheelPage({
     }
   };
 
-  // Persist entries & PTW pool to localStorage
+  // Persist entries & PTW pool to localStorage (never overwrite saved wheel while viewing a shared link)
   useEffect(() => {
+    if (isViewingSharedWheel) return;
     try {
       localStorage.setItem(WHEEL_ENTRIES_KEY, JSON.stringify(entries));
     } catch {
       // ignore quota errors
     }
-  }, [entries]);
+  }, [entries, isViewingSharedWheel]);
 
   useEffect(() => {
     try {
@@ -702,14 +688,7 @@ export function WheelPage({
   const handleShuffle = () => {
     if (isSpinning || entries.length < 2) return;
     playShuffleRiff();
-    setEntries((prev) => {
-      const next = [...prev];
-      for (let i = next.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [next[i], next[j]] = [next[j], next[i]];
-      }
-      return next;
-    });
+    setEntries((prev) => shuffleArray(prev));
   };
 
   const handleClearEntries = () => {
@@ -785,7 +764,7 @@ export function WheelPage({
       onShowToast('All shows from your AniList Picks are already on The Wheel!', 'err');
       return;
     }
-    const shuffled = [...available].sort(() => Math.random() - 0.5);
+    const shuffled = shuffleArray(available);
     const picked = shuffled.slice(0, count);
     setEntries((prev) => {
       const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
@@ -939,7 +918,7 @@ export function WheelPage({
       onShowToast('All shows from your Plan to Watch pool are already on The Wheel!', 'err');
       return;
     }
-    const shuffled = [...available].sort(() => Math.random() - 0.5);
+    const shuffled = shuffleArray(available);
     const picked = shuffled.slice(0, count);
     setEntries((prev) => {
       const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
@@ -1104,6 +1083,42 @@ export function WheelPage({
           </button>
         </div>
       </div>
+
+      {isViewingSharedWheel && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-[#0a0f1a]/95 px-4 py-2.5 shadow-[4px_4px_0px_rgba(0,0,0,0.65)]"
+          style={{ borderColor: 'var(--sl-accent-border)' }}
+        >
+          <div className="flex items-center gap-2.5 text-sm">
+            <Share2 className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+            <span className="font-semibold text-slate-100">
+              Viewing a shared wheel
+            </span>
+            <span className="hidden text-xs text-slate-400 sm:inline">
+              Your saved wheel is untouched.
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={isSpinning}
+              onClick={handleSaveSharedWheel}
+              className="btn-silver inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-50"
+            >
+              <Check className="h-3.5 w-3.5" />
+              Save as my wheel
+            </button>
+            <button
+              type="button"
+              disabled={isSpinning}
+              onClick={handleDismissSharedWheel}
+              className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-white/30 hover:bg-white/[0.1] disabled:opacity-50"
+            >
+              Back to my wheel
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main 3-Column Hub: Left Entries | Center Wheel Stage | Right Plan to Watch Pool */}
       <div className="flex flex-col gap-5 xl:flex-row xl:items-start">
@@ -1605,6 +1620,10 @@ export function WheelPage({
                         ? `${seg.entry.label.slice(0, maxChars - 1)}…`
                         : seg.entry.label;
                     const pegPos = polarToCartesian(cx, cy, radius - 5, seg.startDeg);
+                    // midDeg is 0° at 12 o'clock clockwise; slices in (180°, 360°) sit on the left half
+                    // and would render upside down without rotating an extra 180°.
+                    const isLeftHalf = seg.midDeg > 180 && seg.midDeg < 360;
+                    const textAngle = isLeftHalf ? seg.midDeg - 90 + 180 : seg.midDeg - 90;
                     return (
                       <g key={seg.entry.id}>
                         <path
@@ -1614,14 +1633,14 @@ export function WheelPage({
                           strokeWidth="2"
                         />
                         <text
-                          x={cx + radius * 0.6}
+                          x={isLeftHalf ? cx - radius * 0.88 : cx + radius * 0.88}
                           y={cy}
                           fill="#f8fafc"
                           fontSize={sliceFontSize}
                           fontWeight="700"
-                          textAnchor="middle"
+                          textAnchor={isLeftHalf ? 'start' : 'end'}
                           dominantBaseline="central"
-                          transform={`rotate(${seg.midDeg - 90}, ${cx}, ${cy})`}
+                          transform={`rotate(${textAngle}, ${cx}, ${cy})`}
                           style={{
                             fontFamily: 'var(--font-display)',
                             textShadow: '0 1px 4px rgba(0,0,0,0.85)',
@@ -2239,14 +2258,14 @@ export function WheelPage({
 
       {/* Winner / Elimination Result Modal with Framer Motion Spring Slam + 3D Holo Poster */}
       {resultModal && (
-        <motion.div
+        <m.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.16 }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4 backdrop-blur-sm"
           onClick={() => setResultModal(null)}
         >
-          <motion.div
+          <m.div
             initial={{ opacity: 0, scale: 0.84, y: 24 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ type: 'spring', stiffness: 420, damping: 26 }}
@@ -2464,8 +2483,8 @@ export function WheelPage({
                 Done
               </button>
             </div>
-          </motion.div>
-        </motion.div>
+          </m.div>
+        </m.div>
       )}
     </div>
   );

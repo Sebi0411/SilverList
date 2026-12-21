@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { m } from 'framer-motion';
 import {
   DndContext,
   PointerSensor,
@@ -102,10 +102,10 @@ interface HeaderProps {
   onSignOut: () => void;
 }
 
-const NAV_TABS: { id: AppTab; label: string; icon: typeof Layers }[] = [
-  { id: 'manual', label: 'Manual Tier List', icon: Layers },
-  { id: 'anilist_score', label: 'Auto-Score Tiers', icon: BarChart3 },
-  { id: 'wheel', label: 'The Wheel™', icon: Disc3 },
+const NAV_TABS: { id: AppTab; label: string; shortLabel: string; icon: typeof Layers }[] = [
+  { id: 'manual', label: 'Manual Tier List', shortLabel: 'Manual', icon: Layers },
+  { id: 'anilist_score', label: 'Auto-Score Tiers', shortLabel: 'Auto-Score', icon: BarChart3 },
+  { id: 'wheel', label: 'The Wheel™', shortLabel: 'Wheel', icon: Disc3 },
 ];
 
 export function Header({
@@ -132,7 +132,26 @@ export function Header({
   onSignOut,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [headerHidden, setHeaderHidden] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  // Auto-hide the sticky header while scrolling down on mobile, show it again on scroll up.
+  useEffect(() => {
+    let lastY = window.scrollY;
+    const onScroll = () => {
+      const y = window.scrollY;
+      if (menuOpen || y < 56) {
+        setHeaderHidden(false);
+      } else if (y - lastY > 8) {
+        setHeaderHidden(true);
+      } else if (lastY - y > 8) {
+        setHeaderHidden(false);
+      }
+      lastY = y;
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -176,17 +195,20 @@ export function Header({
   };
 
   return (
-    <motion.header
+    <>
+    <m.header
       layoutRoot
-      className="sticky top-0 z-40 border-b-2 border-white/[0.1] bg-[#05070c]/92 backdrop-blur-xl"
+      className={`sticky top-0 z-40 border-b-2 border-white/[0.1] bg-[#05070c]/92 backdrop-blur-xl transition-transform duration-200 lg:translate-y-0 ${
+        headerHidden ? '-translate-y-full' : 'translate-y-0'
+      }`}
     >
-      <div className="mx-auto flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:px-12 xl:px-16">
+      <div className="mx-auto flex w-full items-center justify-between gap-2 px-3 py-2 sm:px-8 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-3 lg:px-12 lg:py-2.5 xl:px-16">
         {/* Brand Lockup — Bold Manga-Ink Crest + Clickable Yoshiwara Yato Seal */}
-        <div className="flex items-center gap-3 lg:justify-self-start">
-          <motion.div
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3 lg:justify-self-start">
+          <m.div
             whileHover={{ scale: 1.06, rotate: -3 }}
             transition={{ type: 'spring', stiffness: 420, damping: 20 }}
-            className="relative flex h-10 w-10 items-center justify-center rounded-lg border-2 bg-gradient-to-br from-slate-800 via-[#0a0d16] to-black text-base font-black tracking-tight"
+            className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border-2 bg-gradient-to-br from-slate-800 via-[#0a0d16] to-black text-sm font-black tracking-tight sm:h-10 sm:w-10 sm:text-base"
             style={{
               fontFamily: 'var(--font-display)',
               borderColor: 'var(--sl-accent)',
@@ -196,11 +218,11 @@ export function Header({
             <span className="bg-gradient-to-b from-white via-slate-100 to-slate-400 bg-clip-text text-transparent">
               SL
             </span>
-          </motion.div>
+          </m.div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <h1
-              className="text-xl font-black uppercase tracking-tight text-white"
+              className="truncate text-lg font-black uppercase tracking-tight text-white sm:text-xl"
               style={{ fontFamily: 'var(--font-display)' }}
             >
               Silver
@@ -213,8 +235,8 @@ export function Header({
             </h1>
 
             {/* Interactive Hanko Seal — unleashes Yoshiwara Yato Mode with Canvas ripple */}
-            <span className="group relative inline-flex items-center">
-              <motion.button
+            <span className="group relative inline-flex shrink-0 items-center">
+              <m.button
                 type="button"
                 whileHover={{ scale: 1.18, rotate: 6 }}
                 whileTap={{ scale: 0.9 }}
@@ -230,11 +252,11 @@ export function Header({
                 aria-label={yatoMode ? 'Disable Yato Mode' : 'Activate Yato Mode'}
                 className={`${
                   yatoMode ? 'hanko-seal-yato' : 'hanko-seal'
-                } inline-flex h-[25px] w-[25px] -rotate-6 cursor-pointer items-center justify-center rounded-[5px] border border-red-200/45 text-xs font-bold leading-none text-red-50 select-none focus:outline-none`}
+                } inline-flex h-[24px] w-[24px] -rotate-6 cursor-pointer items-center justify-center rounded-[5px] border border-red-200/45 text-xs font-bold leading-none text-red-50 select-none focus:outline-none sm:h-[25px] sm:w-[25px]`}
               >
                 {yatoMode ? '夜' : '銀'}
-              </motion.button>
-              <span className="pointer-events-none absolute top-full left-1/2 z-50 mt-2.5 -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-red-400/35 bg-[#090c14]/98 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-100 opacity-0 shadow-2xl shadow-black/90 transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100">
+              </m.button>
+              <span className="pointer-events-none absolute top-full left-1/2 z-50 mt-2.5 hidden -translate-x-1/2 translate-y-1 whitespace-nowrap rounded-lg border border-red-400/35 bg-[#090c14]/98 px-2.5 py-1 text-[11px] font-semibold tracking-wide text-slate-100 opacity-0 shadow-2xl shadow-black/90 transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100 sm:block">
                 {yatoMode
                   ? 'YOSHIWARA YATO MODE • Click to calm down'
                   : 'Silver Soul • Click to unleash Yoshiwara Yato Mode'}
@@ -242,7 +264,7 @@ export function Header({
             </span>
 
             <span
-              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider ${
+              className={`hidden items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10px] font-bold tracking-wider sm:inline-flex ${
                 isCloud
                   ? 'border-emerald-400/35 bg-emerald-400/12 text-emerald-300'
                   : 'border-white/15 bg-white/[0.05] text-slate-400'
@@ -255,8 +277,8 @@ export function Header({
           </div>
         </div>
 
-        {/* Kinetic Skewed Manga Mode Tabs — mathematically pinned to dead-center on desktop */}
-        <nav className="flex items-center gap-1.5 rounded-xl border-2 border-white/[0.1] bg-[#0a0e17] p-1 shadow-[3px_3px_0px_rgba(0,0,0,0.75)] lg:justify-self-center">
+        {/* Kinetic Skewed Manga Mode Tabs — desktop only (mobile uses bottom tab bar) */}
+        <nav className="hidden items-center gap-1.5 rounded-xl border-2 border-white/[0.1] bg-[#0a0e17] p-1 shadow-[3px_3px_0px_rgba(0,0,0,0.75)] lg:flex lg:justify-self-center">
           {NAV_TABS.map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -269,7 +291,7 @@ export function Header({
                 }`}
               >
                 {active && (
-                  <motion.span
+                  <m.span
                     layoutId="activeNavTabPlate"
                     layoutDependency={activeTab}
                     transition={{ type: 'spring', stiffness: 460, damping: 34 }}
@@ -285,8 +307,8 @@ export function Header({
           })}
         </nav>
 
-        {/* Right Controls */}
-        <div className="flex items-center gap-2.5 lg:justify-self-end">
+        {/* Right Controls — icon-only on mobile to keep the header to one slim row */}
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5 lg:justify-self-end">
           {presenceMembers.length > 0 && (
             <div className="hidden items-center -space-x-2 pr-1 sm:flex" title="Active collaborators">
               {presenceMembers.slice(0, 4).map((m) => (
@@ -312,12 +334,13 @@ export function Header({
           )}
 
           {canOpenCurtainCall && onOpenCurtainCall && (
-            <motion.button
+            <m.button
               whileHover={{ y: -1, scale: 1.02 }}
               whileTap={{ scale: 0.96 }}
               onClick={onOpenCurtainCall}
+              aria-label="Open Shrine"
               title="Open Shrine — 3D WebGL Pantheon"
-              className="kinetic-skew group inline-flex items-center rounded-lg border-2 px-3.5 py-2 text-sm font-extrabold text-white transition"
+              className="group inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 text-sm font-extrabold text-white transition lg:kinetic-skew lg:h-auto lg:w-auto lg:px-3.5 lg:py-2"
               style={{
                 borderColor: 'var(--sl-accent-border)',
                 background: yatoMode
@@ -326,7 +349,7 @@ export function Header({
                 boxShadow: '3px 3px 0px var(--sl-panel-shadow), 0 0 22px -6px var(--sl-accent-glow)',
               }}
             >
-              <span className="kinetic-unskew inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-2 lg:kinetic-unskew">
                 <span
                   className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border text-[11px] font-black leading-none"
                   style={{
@@ -338,26 +361,28 @@ export function Header({
                 >
                   社
                 </span>
-                <span>Shrine</span>
+                <span className="hidden lg:inline">Shrine</span>
               </span>
-            </motion.button>
+            </m.button>
           )}
 
           {activeList && !isWheelTab && (
-            <motion.button
+            <m.button
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={onOpenShare}
-              className="kinetic-skew inline-flex items-center rounded-lg border-2 border-white/[0.16] bg-white/[0.06] px-4 py-2 text-sm font-bold text-slate-100 shadow-[3px_3px_0px_rgba(0,0,0,0.65)] transition hover:border-white/35 hover:bg-white/[0.12]"
+              aria-label="Share list"
+              title="Share"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 border-white/[0.16] bg-white/[0.06] text-sm font-bold text-slate-100 shadow-[3px_3px_0px_rgba(0,0,0,0.65)] transition hover:border-white/35 hover:bg-white/[0.12] lg:kinetic-skew lg:h-auto lg:w-auto lg:px-4 lg:py-2"
             >
-              <span className="kinetic-unskew inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-2 lg:kinetic-unskew">
                 <Share2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
-                Share
+                <span className="hidden lg:inline">Share</span>
               </span>
-            </motion.button>
+            </m.button>
           )}
 
-          <motion.button
+          <m.button
             type="button"
             whileHover={{ y: -1 }}
             whileTap={{ scale: 0.94 }}
@@ -365,7 +390,7 @@ export function Header({
             aria-pressed={soundMuted}
             aria-label={soundMuted ? 'Unmute site sounds' : 'Mute site sounds'}
             title={soundMuted ? 'Sounds muted — click to unmute' : 'Site sounds on — click to mute'}
-            className={`inline-flex h-10 w-10 items-center justify-center rounded-lg border-2 transition ${
+            className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 transition sm:h-10 sm:w-10 ${
               soundMuted
                 ? 'border-white/[0.1] bg-white/[0.03] text-slate-500 hover:border-white/25 hover:text-slate-200'
                 : 'border-white/[0.14] bg-white/[0.05] text-slate-200 hover:border-white/30 hover:bg-white/[0.1]'
@@ -376,17 +401,17 @@ export function Header({
             ) : (
               <Volume2 className="h-4 w-4" style={{ color: 'var(--sl-accent-soft)' }} />
             )}
-          </motion.button>
+          </m.button>
 
           {profile ? (
             <div className="relative" ref={menuRef}>
-              <motion.button
+              <m.button
                 whileHover={{ scale: 1.07 }}
                 whileTap={{ scale: 0.94 }}
                 onClick={() => setMenuOpen((o) => !o)}
                 aria-label={profile.display_name ?? profile.anilist_username ?? 'Account menu'}
                 title={profile.display_name ?? profile.anilist_username ?? 'Account'}
-                className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-lg border-2 bg-slate-900 shadow-[3px_3px_0px_var(--sl-panel-shadow)] focus:outline-none"
+                className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-lg border-2 bg-slate-900 shadow-[3px_3px_0px_var(--sl-panel-shadow)] focus:outline-none sm:h-10 sm:w-10"
                 style={{ borderColor: 'var(--sl-accent-border)' }}
               >
                 {profile.avatar_url ? (
@@ -400,7 +425,7 @@ export function Header({
                     {(profile.display_name ?? 'U').slice(0, 1).toUpperCase()}
                   </div>
                 )}
-              </motion.button>
+              </m.button>
 
               {menuOpen && (
                 <div className="manga-panel silver-top-hairline absolute right-0 mt-2.5 w-60 rounded-xl p-1.5 backdrop-blur-xl">
@@ -443,17 +468,19 @@ export function Header({
               )}
             </div>
           ) : (
-            <motion.button
+            <m.button
               whileHover={{ y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={onOpenAuth}
-              className="btn-silver kinetic-skew inline-flex items-center rounded-lg px-4 py-2 text-sm font-extrabold transition"
+              aria-label="Sign in"
+              title="Sign in"
+              className="btn-silver inline-flex h-9 w-9 items-center justify-center rounded-lg text-sm font-extrabold transition lg:kinetic-skew lg:h-auto lg:w-auto lg:px-4 lg:py-2"
             >
-              <span className="kinetic-unskew inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-2 lg:kinetic-unskew">
                 <LogIn className="h-4 w-4" />
-                Sign in
+                <span className="hidden lg:inline">Sign in</span>
               </span>
-            </motion.button>
+            </m.button>
           )}
         </div>
       </div>
@@ -512,6 +539,35 @@ export function Header({
             'linear-gradient(90deg, transparent, var(--sl-hairline-mid) 50%, transparent)',
         }}
       />
-    </motion.header>
+    </m.header>
+
+    {/* Fixed Mobile Bottom Tab Bar */}
+    <nav
+      aria-label="Primary navigation"
+      className="fixed inset-x-0 bottom-0 z-40 border-t border-white/[0.12] bg-[#05070c]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden"
+    >
+      <div className="grid h-16 grid-cols-3 items-stretch px-2 py-1.5">
+        {NAV_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onTabChange(tab.id)}
+              className={`flex flex-col items-center justify-center gap-1 rounded-xl border text-[11px] font-bold transition ${
+                active
+                  ? 'accent-tab-active text-white'
+                  : 'border-transparent text-slate-400 hover:text-slate-100'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{tab.shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+    </nav>
+    </>
   );
 }
