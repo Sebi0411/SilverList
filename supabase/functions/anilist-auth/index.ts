@@ -261,6 +261,30 @@ Deno.serve(async (req) => {
       }
 
       const userId = userData.user.id;
+
+      // Check before saving anything: a second token row would hijack the other user's AniList login.
+      const { data: otherOwner, error: ownerErr } = await adminClient
+        .from('anilist_tokens')
+        .select('user_id')
+        .eq('anilist_id', viewer.id)
+        .neq('user_id', userId)
+        .limit(1)
+        .maybeSingle();
+      if (ownerErr) {
+        return Response.json(
+          { error: `Failed to check AniList account: ${ownerErr.message}` },
+          { status: 500, headers: corsHeaders },
+        );
+      }
+      if (otherOwner) {
+        return Response.json(
+          {
+            error: `AniList account "${viewer.name}" already has its own SilverList login. Sign out and sign in with AniList to use it.`,
+          },
+          { status: 409, headers: corsHeaders },
+        );
+      }
+
       const { error: tokenSaveErr } = await adminClient.from('anilist_tokens').upsert({
         user_id: userId,
         anilist_id: viewer.id,

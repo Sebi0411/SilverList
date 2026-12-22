@@ -1,0 +1,56 @@
+# To do
+
+Tick things off as you go. Add new manual steps under "Waiting on you".
+
+## Waiting on you
+
+### On this computer
+
+- [x] Run `npm install` (done 2026-12-22)
+- [ ] Review, commit and push the changes from 2026-12-22 (review items 1 to 12)
+
+### When you have Supabase access again
+
+Do these in order. The website can be pushed before or after.
+
+- [ ] Check that migrations `0002` to `0005` are applied to the live database; run any that are missing, in order
+- [ ] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
+- [ ] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt`
+- [ ] Run `supabase/tests/rls_smoke.sql` in the SQL Editor (it undoes its own changes; a problem shows as an error starting with `FAIL`)
+- [ ] Open one shared list in two browsers and move cards in both, to check live editing
+- [ ] If you have a list with more than 1,000 anime, open it on the live site and check the card count
+- [ ] On the live site, sign in with AniList and with Google, and check that both work
+- [ ] If someone says their AniList link is gone, ask them to link it again from their Google login
+
+## Code fixes still open
+
+Numbers match the project review from 2026-12-22. We do three at a time, in order.
+
+### Should fix
+
+- [ ] 13. Shorten wheel links so they fit in a Discord message
+- [ ] 14. Run lint and tests before each deploy
+- [ ] 15. Roulette spins again when a friend edits the list
+- [ ] 16. Let keyboard users open cards; mark pop-ups as dialogs
+- [ ] 17. Merge the seven copies of the "add to wheel" code
+
+### Nice to have
+
+- [ ] 18. Stop redrawing the whole wheel page on every spin frame
+- [ ] 19. Share one kanji table; delete the unused `getActiveShareCode`
+- [ ] 20. Use large covers for private AniList imports (needs another function deploy)
+
+## Done
+
+- [x] 1. AniList linking fix: code written and tested locally, **not deployed**
+- [x] 2. Profile access fix: migration written and tested locally, **not deployed**
+- [x] 3. README tells new setups to run all migrations; `AGENTS.md` updated
+- [x] 4. Lists with more than 1,000 anime load in full (goes live with the next push)
+- [x] 5. Switching lists during a live update no longer shows the old list's cards (goes live with the next push)
+- [x] 6. A drop no longer undoes a friend's move made during the drag (goes live with the next push)
+- [x] 7. A failed save no longer hides later moves that were saved (goes live with the next push)
+- [x] 8. The list reloads after the live connection comes back (goes live with the next push)
+- [x] 9. A network error shows "Lists unavailable" with a retry button, not an empty account (goes live with the next push)
+- [x] 10. Signing out from a private list opens your local lists instead of an error (goes live with the next push)
+- [x] 11. The Undo button closes when you switch lists (goes live with the next push)
+- [x] 12. Show the real error message when AniList sign-in fails (goes live with the next push)

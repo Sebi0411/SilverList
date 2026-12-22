@@ -21,6 +21,7 @@ SilverList is a free-tier, collaborative anime hub hosted on **GitHub Pages** an
 ```text
 .github/workflows/deploy.yml            # GitHub Pages build & deploy (uses Repository secrets)
 IDEAS.md                                # Running backlog of UI/UX and feature ideas
+TODO.md                                 # Open fixes and manual steps (Supabase deploys) still to do
 supabase/
   migrations/                           # Run all files in number order
     0001_init.sql                       # Tables, RLS policies, RPCs
@@ -28,6 +29,7 @@ supabase/
     0003_collaborators_rls.sql          # Collaborator rows visible only to the owner and that collaborator
     0004_move_items_rpc.sql             # `move_items` RPC used to save card moves
     0005_realtime_and_updated_at.sql    # Tables out of the Realtime publication, `updated_at` bumps
+    0006_profile_privacy_and_unique_anilist.sql  # Own-profile-only reads, one token row per AniList account
   tests/rls_smoke.sql                   # Security checks to run in the SQL Editor (rolls back)
   functions/anilist-auth/index.ts       # OAuth2 code exchange, account linking, private list fetch
 src/

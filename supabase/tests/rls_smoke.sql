@@ -1,5 +1,5 @@
 -- SilverList RLS & Security Smoke Test
--- Run in Supabase SQL Editor after applying migrations 0001..0005.
+-- Run in Supabase SQL Editor after applying migrations 0001..0006.
 -- Everything runs inside a single transaction and ends with ROLLBACK so no test rows persist.
 
 begin;
@@ -51,7 +51,29 @@ begin
   end if;
 end $$;
 
--- 3. As VIEWER: cannot update profiles.anilist_id, cannot call get_share_code, sees only own collaborator row
+-- 2b. One AniList account can hold only one token row (a second one would hijack its login)
+do $$
+begin
+  insert into public.anilist_tokens (user_id, anilist_id, anilist_username, access_token)
+  values ('00000000-0000-4000-8000-000000000001', -1, 'smoke', 'smoke');
+  begin
+    insert into public.anilist_tokens (user_id, anilist_id, anilist_username, access_token)
+    values ('00000000-0000-4000-8000-000000000002', -1, 'smoke', 'smoke');
+    raise exception 'FAIL: two users hold a token for the same AniList account';
+  exception when unique_violation then null;
+  end;
+end $$;
+
+-- 2c. Signed-out visitors cannot read any profile
+set local role anon;
+do $$
+begin
+  if exists (select 1 from public.profiles) then
+    raise exception 'FAIL: anon can read profiles';
+  end if;
+end $$;
+
+-- 3. As VIEWER: cannot update profiles.anilist_id, cannot call get_share_code, sees only own profile and collaborator row
 set local role authenticated;
 set local request.jwt.claims = '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}';
 
@@ -59,6 +81,10 @@ do $$
 declare
   collab_count integer;
 begin
+  if (select array_agg(id) from public.profiles) is distinct from array[auth.uid()] then
+    raise exception 'FAIL: viewer can read other profiles, or not their own';
+  end if;
+
   begin
     update public.profiles set anilist_id = 999999 where id = auth.uid();
     raise exception 'FAIL: viewer was allowed to update profiles.anilist_id';
