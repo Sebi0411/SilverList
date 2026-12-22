@@ -1,4 +1,5 @@
 import type { TierItem, TierRow } from '../types';
+import type { AniListStats } from './storage';
 import { shuffleArray } from './wheelUtils';
 
 export interface CardMove {
@@ -188,4 +189,78 @@ export function buildQuiz(items: readonly TierItem[], rounds: number): QuizRound
         ...shuffleArray(usable.filter((i) => i !== answer)).slice(0, 3),
       ]),
     }));
+}
+
+// ---- Listle ----
+
+export interface ListleCard {
+  item: TierItem;
+  stats: AniListStats;
+}
+
+export interface ListleClue {
+  label: string;
+  value: string;
+  match: 'same' | 'close' | 'far';
+  /** Where the answer is compared with the guess. */
+  arrow: 'up' | 'down' | null;
+}
+
+const compact = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 0 });
+
+/** Compares a guess with the answer. A fact AniList doesn't have gives no arrow. */
+export function listleClues(guess: AniListStats, answer: AniListStats): ListleClue[] {
+  const compare = (
+    label: string,
+    mine: number | null,
+    theirs: number | null,
+    closeBy: number,
+    format: (n: number) => string = String,
+  ): ListleClue => {
+    const value = mine === null ? '?' : format(mine);
+    if (mine === theirs) return { label, value, match: 'same', arrow: null };
+    if (mine === null || theirs === null) return { label, value, match: 'far', arrow: null };
+    return {
+      label,
+      value,
+      match: Math.abs(mine - theirs) <= closeBy ? 'close' : 'far',
+      arrow: theirs > mine ? 'up' : 'down',
+    };
+  };
+  const sameStudio =
+    guess.studios.some((s) => answer.studios.includes(s)) ||
+    (guess.studios.length === 0 && answer.studios.length === 0);
+  return [
+    compare('Score', guess.average, answer.average, 3, (n) => `${n}%`),
+    compare('Fans', guess.popularity, answer.popularity, (answer.popularity ?? 0) / 4, (n) =>
+      compact.format(n),
+    ),
+    compare('Year', guess.year, answer.year, 2),
+    {
+      label: 'Studio',
+      value: guess.studios.join(', ') || '?',
+      match: sameStudio ? 'same' : 'far',
+      arrow: null,
+    },
+    compare('Episodes', guess.episodes, answer.episodes, 3),
+  ];
+}
+
+/** Cards whose title or romaji title has the text, best matches first, without earlier guesses. */
+export function listleSearch(
+  cards: readonly ListleCard[],
+  query: string,
+  guessed: readonly ListleCard[],
+): ListleCard[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  // 0: a title starts with the text, 1: a title contains it, 2: no match.
+  const rank = ({ item, stats }: ListleCard) => {
+    const spots = [item.title, stats.romaji ?? ''].map((t) => t.toLowerCase().indexOf(q));
+    return spots.includes(0) ? 0 : spots.some((s) => s > 0) ? 1 : 2;
+  };
+  return cards
+    .filter((c) => !guessed.includes(c) && rank(c) < 2)
+    .sort((a, b) => rank(a) - rank(b) || a.item.title.localeCompare(b.item.title))
+    .slice(0, 6);
 }

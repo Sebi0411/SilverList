@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { m } from 'framer-motion';
-import { ArrowLeft, Flame, Image, ListOrdered, Swords, Users, X } from 'lucide-react';
+import { ArrowLeft, Flame, Image, ListOrdered, Search, Swords, Users, X } from 'lucide-react';
 import type { TierItem, TierList, TierRow } from '../types';
 import type { CardMove } from '../lib/games';
 import { dialogProps } from '../lib/dialogProps';
@@ -9,6 +9,7 @@ import { BlindRankGame } from './games/BlindRankGame';
 import { HotTakeGame } from './games/HotTakeGame';
 import { GuessTierGame } from './games/GuessTierGame';
 import { GuessAnimeGame } from './games/GuessAnimeGame';
+import { ListleGame } from './games/ListleGame';
 
 const GAMES = [
   { id: 'duel', name: 'This or That', about: 'Pick between two. Your tiers build themselves.', icon: Swords },
@@ -16,6 +17,7 @@ const GAMES = [
   { id: 'hot', name: 'Hot Take Meter', about: 'How far is this list from what everyone thinks?', icon: Flame },
   { id: 'guess', name: 'Guess My Tiers', about: 'Dare a friend to guess your ranking.', icon: Users },
   { id: 'anime', name: 'Guess the Anime', about: 'A blurry cover slowly gets clearer.', icon: Image },
+  { id: 'listle', name: 'Listle', about: 'Find the hidden anime from its clues.', icon: Search },
 ] as const;
 
 interface GamesModalProps {
@@ -189,6 +191,7 @@ export default function GamesModal({
           />
         )}
         {gameId === 'anime' && <GuessAnimeGame {...props} />}
+        {gameId === 'listle' && <ListleGame {...props} />}
       </m.div>
     </m.div>
   );

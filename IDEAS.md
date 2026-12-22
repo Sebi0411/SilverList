@@ -14,7 +14,7 @@ Things worth exploring later. Bugs and manual steps are in `TODO.md`.
 - **Link preview and icon:** show a title, text and image when a link is posted in Discord, and a tab icon.
 
 ## Already built
-Anime details pop-up, tier-colored rows and glow, card sizes, PNG export, Roulette, games (This or That, Blind Ranking, Hot Take Meter, Guess My Tiers, Guess the Anime), hidden Yorozuya mode (type "gintama"), hanko seal, cloud backdrop, thin scrollbars, custom fonts.
+Anime details pop-up, tier-colored rows and glow, card sizes, PNG export, Roulette, games (This or That, Blind Ranking, Hot Take Meter, Guess My Tiers, Guess the Anime, Listle), hidden Yorozuya mode (type "gintama"), hanko seal, cloud backdrop, thin scrollbars, custom fonts.
 
 ## Decided against
 Undo/redo for cards, keyboard keys for quick moves, sorting inside a tier.

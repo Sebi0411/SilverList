@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { heatTitle, hotTakes, type RatedCard } from '../../lib/games';
-import { fetchAniListAverages } from '../../lib/storage';
+import { fetchAniListStats } from '../../lib/storage';
 import { PlainButton, Poster, type GameProps } from './shared';
 
 const MIN_CARDS = 5;
@@ -21,14 +21,14 @@ export function HotTakeGame({ tiers, items }: GameProps) {
   useEffect(() => {
     if (!enough) return;
     const controller = new AbortController();
-    fetchAniListAverages(
+    fetchAniListStats(
       ranked.map((c) => c.item.anilist_id),
       controller.signal,
     )
-      .then((averages) =>
+      .then((stats) =>
         setCards(
           ranked.flatMap((c) => {
-            const average = averages.get(c.item.anilist_id);
+            const average = stats.get(c.item.anilist_id)?.average;
             return average ? [{ ...c, average }] : [];
           }),
         ),

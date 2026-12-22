@@ -6,6 +6,8 @@ import {
   duelTarget,
   guessPoints,
   hotTakes,
+  listleClues,
+  listleSearch,
   moveItemsToTiers,
   nextDuel,
   recordDuel,
@@ -148,6 +150,51 @@ describe('guessing games', () => {
   it('reads the challenge link', () => {
     expect(parseHashRoute('#/list/abc?play=guess')).toMatchObject({ listId: 'abc', playGuess: true });
     expect(parseHashRoute('#/list/abc?share=x')).toMatchObject({ shareCode: 'x', playGuess: false });
+  });
+});
+
+describe('Listle', () => {
+  const stats = {
+    average: 80,
+    popularity: 400_000,
+    year: 2010,
+    studios: ['Sunrise'],
+    episodes: 24,
+    genres: [],
+    romaji: null,
+  };
+
+  it('marks right, close and wrong facts and points at the answer', () => {
+    const guess = {
+      ...stats,
+      average: 78,
+      popularity: 900_000,
+      year: 2010,
+      studios: ['bones', 'Sunrise'],
+      episodes: null,
+    };
+    expect(listleClues(guess, stats).map((c) => [c.value, c.match, c.arrow])).toEqual([
+      ['78%', 'close', 'up'],
+      ['900K', 'far', 'down'],
+      ['2010', 'same', null],
+      ['bones, Sunrise', 'same', null],
+      ['?', 'far', null],
+    ]);
+  });
+
+  it('finds titles in both languages, best match first, without earlier guesses', () => {
+    const card = (title: string, romaji: string) => ({
+      item: item(title, { title }),
+      stats: { ...stats, romaji },
+    });
+    const titan = card('Attack on Titan', 'Shingeki no Kyojin');
+    const cards = [card('Big Attack', 'x'), titan, card('Bleach', 'BLEACH')];
+    const search = (q: string, guessed = [] as typeof cards) =>
+      listleSearch(cards, q, guessed).map((c) => c.item.title);
+    expect(search('attack')).toEqual(['Attack on Titan', 'Big Attack']);
+    expect(search('shingeki')).toEqual(['Attack on Titan']);
+    expect(search('attack', [titan])).toEqual(['Big Attack']);
+    expect(search(' ')).toEqual([]);
   });
 });
 

@@ -45,7 +45,7 @@ src/
     CurtainCallModal.tsx                # "Shrine" three.js 3D showcase of the list (lazy-loaded, large chunk)
     EdoCanvas.tsx                       # Canvas particle layer: ambient petals + burst FX from canvasFx events
     GamesModal.tsx                      # Games menu and pop-up frame (lazy-loaded); each game is a file in `games/`
-    games/                              # This or That, Blind Ranking, Hot Take Meter, Guess My Tiers, Guess the Anime
+    games/                              # This or That, Blind Ranking, Hot Take Meter, Guess My Tiers, Guess the Anime, Listle
     Header.tsx                          # Brand + clickable Silver/Yato hanko seal, tabs, list switcher, auth
     HoloCard.tsx                        # Cursor-tracked 3D tilt wrapper for anime cards
     ImportModal.tsx                     # AniList public / @me / sample pack import for tier lists
@@ -66,7 +66,7 @@ src/
     curtainAudio.ts                     # Web Audio sounds for the Shrine / Curtain Call view
     dialogProps.ts                      # Dialog role, label and focus handling shared by every pop-up
     exportTierListPng.ts                # Draws the board to a canvas and downloads it as PNG
-    games.ts                            # Rules of the games: duel ratings, tier split, hot takes, quiz rounds, moving cards
+    games.ts                            # Rules of the games: duel ratings, tier split, hot takes, quiz rounds, Listle clues, moving cards
     hashRoute.ts                        # Parses `#/list/...` (with `share` and `play=guess`) and `#/wheel` routes
     motionFeatures.ts                   # Lazy-loaded framer-motion feature bundle
     sampleData.ts                       # Default manual/score tiers, sample anime, score matching
