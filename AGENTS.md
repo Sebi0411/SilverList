@@ -107,6 +107,7 @@ npm test         # Vitest unit tests
 5. **UI & Scroll Performance Guardrails:**
    - Keep strictly dark mode (`#06080d` obsidian base); theme tokens live under `[data-theme="silver"]` and `[data-theme="yato"]` in `src/index.css`.
    - Avoid `backdrop-blur` on large scrolling containers or repeated cards, and keep fixed ambient glows on the dedicated `AmbientBackdrop` fixed layer (never `background-attachment: fixed`) to keep scrolling smooth with 80+ anime cards.
+   - Dragging in `TierBoard` must not re-render every card: keep `CardList` and `AnimeCard` memoized with stable props, and don't set dnd-kit's `measuring.frequency` (it re-measures and re-renders all cards on a timer; `MeasureOnReorder` measures when something moved).
    - Keep `CardInspectModal` extra AniList metadata fetched live on-demand via `fetchAniListMediaDetails` (in-memory session cache) rather than duplicating metadata columns in Supabase.
 6. **Verification:**
    - Run `npm run lint` and `npm test` after code changes, and `npm run build` to verify both TypeScript strict checks (`tsc -b`) and the Vite production bundle succeed.

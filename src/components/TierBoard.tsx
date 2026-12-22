@@ -1,8 +1,7 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
-  MeasuringStrategy,
   MouseSensor,
   TouchSensor,
   KeyboardSensor,
@@ -10,6 +9,7 @@ import {
   rectIntersection,
   useSensor,
   useSensors,
+  useDndContext,
   useDroppable,
   type Collision,
   type CollisionDetection,
@@ -92,7 +92,8 @@ interface TierBoardProps {
   readOnly?: boolean;
 }
 
-function AnimeCard({
+// Memoized: a drag re-renders every sortable wrapper, but the card inside rarely changes.
+const AnimeCard = memo(function AnimeCard({
   item,
   overlay = false,
   onDelete,
@@ -232,34 +233,54 @@ function AnimeCard({
   }
 
   return cardInner;
+});
+
+/** Re-measures the drop targets when the drag preview moves cards, instead of on a timer. */
+function MeasureOnReorder({ dragItems }: { dragItems: TierItem[] | null }) {
+  const { droppableContainers, measureDroppableContainers } = useDndContext();
+  const measureAll = useEffectEvent(() =>
+    measureDroppableContainers(droppableContainers.getEnabled().map((c) => c.id)),
+  );
+  useEffect(() => {
+    if (!dragItems) return;
+    measureAll();
+    // Rows animate their height for 200ms, so measure once more when they have settled.
+    const timer = window.setTimeout(() => measureAll(), 250);
+    return () => window.clearTimeout(timer);
+  }, [dragItems]);
+
+  // The pool is sticky, so scrolling the page moves it relative to the rows.
+  const dragging = dragItems !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    let timer: number | null = null;
+    const onScroll = () => {
+      timer ??= window.setTimeout(() => {
+        timer = null;
+        measureAll();
+      }, 150);
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [dragging]);
+  return null;
 }
 
-const SortableAnimeCard = memo(function SortableAnimeCard({
+function SortableAnimeCard({
   item,
-  onDelete,
   onInspect,
   readOnly,
-  showScore,
-  showStatus,
-  cardSize = 'normal',
-  accentColor,
-  dropFx,
-  isTopTier = false,
-  disableHolo = false,
   fillWidth = false,
+  children,
 }: {
   item: TierItem;
-  onDelete: (id: string) => void;
   onInspect: (item: TierItem) => void;
   readOnly?: boolean;
-  showScore: boolean;
-  showStatus: boolean;
-  cardSize?: CardSize;
-  accentColor?: string;
-  dropFx: DropFxState | null;
-  isTopTier?: boolean;
-  disableHolo?: boolean;
   fillWidth?: boolean;
+  children: React.ReactNode;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.id,
@@ -288,23 +309,10 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
         isDragging ? 'rounded-xl outline-2 outline-dashed outline-white/25 -outline-offset-2' : ''
       } ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
     >
-      <AnimeCard
-        item={item}
-        onDelete={onDelete}
-        onInspect={onInspect}
-        readOnly={readOnly}
-        showScore={showScore}
-        showStatus={showStatus}
-        cardSize={cardSize}
-        accentColor={accentColor}
-        dropFx={dropFx}
-        isTopTier={isTopTier}
-        disableHolo={disableHolo}
-        fillWidth={fillWidth}
-      />
+      {children}
     </div>
   );
-});
+}
 
 function DroppableRowContainer({
   id,
@@ -363,6 +371,112 @@ function DroppableRowContainer({
     </div>
   );
 }
+
+interface CardListProps {
+  id: string;
+  items: TierItem[];
+  onDelete: (id: string) => void;
+  onInspect: (item: TierItem) => void;
+  readOnly: boolean;
+  showScore: boolean;
+  showStatus: boolean;
+  cardSize: CardSize;
+  accentColor?: string;
+  dropFx: DropFxState | null;
+  isDropTarget: boolean;
+  emptyLabel: string;
+  isTopTier?: boolean;
+  disableHolo?: boolean;
+  asGrid?: boolean;
+}
+
+/** The cards of one tier row or of the pool. Re-renders only when its own cards or settings change. */
+const CardList = memo(
+  function CardList({
+    id,
+    items,
+    onDelete,
+    onInspect,
+    readOnly,
+    showScore,
+    showStatus,
+    cardSize,
+    accentColor,
+    dropFx,
+    isDropTarget,
+    emptyLabel,
+    isTopTier = false,
+    disableHolo = false,
+    asGrid = false,
+  }: CardListProps) {
+    // SortableContext re-renders all of its cards whenever this is a new array.
+    const itemIds = useMemo(() => items.map((i) => i.id), [items]);
+    const cards = useMemo(
+      () =>
+        items.map((item) => (
+          <SortableAnimeCard
+            key={item.id}
+            item={item}
+            onInspect={onInspect}
+            readOnly={readOnly}
+            fillWidth={asGrid}
+          >
+            <AnimeCard
+              item={item}
+              onDelete={onDelete}
+              onInspect={onInspect}
+              readOnly={readOnly}
+              showScore={showScore}
+              showStatus={showStatus}
+              cardSize={cardSize}
+              accentColor={accentColor}
+              dropFx={dropFx?.id === item.id ? dropFx : null}
+              isTopTier={isTopTier}
+              disableHolo={disableHolo}
+              fillWidth={asGrid}
+            />
+          </SortableAnimeCard>
+        )),
+      [
+        items,
+        onDelete,
+        onInspect,
+        readOnly,
+        showScore,
+        showStatus,
+        cardSize,
+        accentColor,
+        dropFx,
+        isTopTier,
+        disableHolo,
+        asGrid,
+      ],
+    );
+
+    return (
+      <SortableContext items={itemIds} strategy={rectSortingStrategy}>
+        <DroppableRowContainer
+          id={id}
+          asGrid={asGrid}
+          cardSize={cardSize}
+          accentColor={accentColor}
+          isDropTarget={isDropTarget}
+          emptyLabel={emptyLabel}
+        >
+          {cards}
+        </DroppableRowContainer>
+      </SortableContext>
+    );
+  },
+  // `items` is rebuilt for every row on each change, so compare its cards instead of the array.
+  (prev, next) =>
+    (Object.keys({ ...prev, ...next }) as (keyof CardListProps)[]).every((key) =>
+      key === 'items'
+        ? prev.items.length === next.items.length &&
+          prev.items.every((item, i) => item === next.items[i])
+        : Object.is(prev[key], next[key]),
+    ),
+);
 
 function TierLabelInput({
   value,
@@ -540,6 +654,13 @@ export function TierBoard({
     setInspectedItem(item);
   }, []);
 
+  // Same function on every render, so a drop doesn't re-render all cards.
+  const onDeleteItemRef = useRef(onDeleteItem);
+  useEffect(() => {
+    onDeleteItemRef.current = onDeleteItem;
+  }, [onDeleteItem]);
+  const handleDeleteItem = useCallback((id: string) => onDeleteItemRef.current(id), []);
+
   const triggerDropFx = (itemId: string, targetTierId: string | null) => {
     if (!targetTierId) {
       playTierDrop('unrank');
@@ -674,13 +795,23 @@ export function TierBoard({
   //    while recording the immediate raw target in `latestRawOverIdRef` for instant fast drops.
   const collisionDetection: CollisionDetection = useCallback(
     (args) => {
-      const pointerCollisions = pointerWithin(args);
+      // Test the few rows first, then only the cards in the row under the pointer.
+      const pointerCollisions = pointerWithin({
+        ...args,
+        droppableContainers: args.droppableContainers.filter(
+          (c) => c.id === UNRANKED_ID || tierIdSet.has(String(c.id)),
+        ),
+      });
       let rawCollisions: Collision[];
 
       if (pointerCollisions.length > 0) {
-        const cardHit = pointerCollisions.find(
-          (c) => c.id !== UNRANKED_ID && !tierIdSet.has(String(c.id)),
-        );
+        const hitRows = new Set(pointerCollisions.map((c) => String(c.id)));
+        const [cardHit] = pointerWithin({
+          ...args,
+          droppableContainers: args.droppableContainers.filter((c) =>
+            hitRows.has(itemContainerMap.get(String(c.id)) ?? ''),
+          ),
+        });
         if (cardHit) {
           rawCollisions = [cardHit];
         } else {
@@ -1158,18 +1289,13 @@ export function TierBoard({
       <DndContext
         sensors={sensors}
         collisionDetection={collisionDetection}
-        measuring={{
-          droppable: {
-            strategy: MeasuringStrategy.WhileDragging,
-            frequency: 150,
-          },
-        }}
         onDragStart={handleDragStart}
         onDragMove={handleDragMove}
         onDragOver={handleDragOver}
         onDragCancel={handleDragCancel}
         onDragEnd={handleDragEnd}
       >
+        <MeasureOnReorder dragItems={dragItems} />
         <div
           data-board-dragging={activeId ? 'true' : undefined}
           className="flex flex-col gap-5 xl:flex-row xl:items-start"
@@ -1254,43 +1380,28 @@ export function TierBoard({
                   </div>
 
                   {/* Droppable Anime Cards Area */}
-                  <SortableContext
-                    items={tierItems.map((i) => i.id)}
-                    strategy={rectSortingStrategy}
-                  >
-                    <DroppableRowContainer
-                      id={tier.id}
-                      cardSize={cardSize}
-                      accentColor={displayColor}
-                      isDropTarget={Boolean(
-                        activeId &&
-                          hoveredContainer === tier.id &&
-                          dragOriginContainer !== tier.id,
-                      )}
-                      emptyLabel={
-                        mode === 'anilist_score' && tier.score_min !== null
-                          ? `No anime rated ${tier.score_min}${tier.score_max !== tier.score_min ? `–${tier.score_max}` : ''}`
-                          : 'Drag anime here'
-                      }
-                    >
-                      {tierItems.map((item) => (
-                        <SortableAnimeCard
-                          key={item.id}
-                          item={item}
-                          onDelete={onDeleteItem}
-                          onInspect={handleInspectItem}
-                          readOnly={readOnly}
-                          showScore={showScoreBadge}
-                          showStatus={showStatusBadge}
-                          cardSize={cardSize}
-                          accentColor={displayColor}
-                          dropFx={dropFx?.id === item.id ? dropFx : null}
-                          isTopTier={index === 0}
-                          disableHolo={Boolean(activeId)}
-                        />
-                      ))}
-                    </DroppableRowContainer>
-                  </SortableContext>
+                  <CardList
+                    id={tier.id}
+                    items={tierItems}
+                    onDelete={handleDeleteItem}
+                    onInspect={handleInspectItem}
+                    readOnly={readOnly}
+                    showScore={showScoreBadge}
+                    showStatus={showStatusBadge}
+                    cardSize={cardSize}
+                    accentColor={displayColor}
+                    dropFx={dropFx}
+                    isTopTier={index === 0}
+                    disableHolo={index === 0 && Boolean(activeId)}
+                    isDropTarget={Boolean(
+                      activeId && hoveredContainer === tier.id && dragOriginContainer !== tier.id,
+                    )}
+                    emptyLabel={
+                      mode === 'anilist_score' && tier.score_min !== null
+                        ? `No anime rated ${tier.score_min}${tier.score_max !== tier.score_min ? `–${tier.score_max}` : ''}`
+                        : 'Drag anime here'
+                    }
+                  />
 
                   {/* Row Controls — single "⋯" menu on mobile, vertical rail on desktop */}
                   {!readOnly && (
@@ -1524,41 +1635,28 @@ export function TierBoard({
               </div>
             </div>
             <div className="flex-1 overflow-y-auto overscroll-y-contain">
-              <SortableContext
-                items={visibleUnrankedItems.map((i) => i.id)}
-                strategy={rectSortingStrategy}
-              >
-                <DroppableRowContainer
-                  id={UNRANKED_ID}
-                  asGrid
-                  cardSize={cardSize}
-                  isDropTarget={Boolean(
-                    activeId &&
-                      hoveredContainer === UNRANKED_ID &&
-                      dragOriginContainer !== UNRANKED_ID,
-                  )}
-                  emptyLabel={
-                    unrankedQuery
-                      ? `No ${mode === 'anilist_score' ? 'unrated' : 'unranked'} anime match "${unrankedQuery}".`
-                      : 'No unranked anime here. Add anime from AniList or import a list.'
-                  }
-                >
-                  {visibleUnrankedItems.map((item) => (
-                    <SortableAnimeCard
-                      key={item.id}
-                      item={item}
-                      onDelete={onDeleteItem}
-                      onInspect={handleInspectItem}
-                      readOnly={readOnly}
-                      showScore={showScoreBadge}
-                      showStatus={showStatusBadge}
-                      cardSize={cardSize}
-                      dropFx={dropFx?.id === item.id ? dropFx : null}
-                      fillWidth
-                    />
-                  ))}
-                </DroppableRowContainer>
-              </SortableContext>
+              <CardList
+                id={UNRANKED_ID}
+                asGrid
+                items={visibleUnrankedItems}
+                onDelete={handleDeleteItem}
+                onInspect={handleInspectItem}
+                readOnly={readOnly}
+                showScore={showScoreBadge}
+                showStatus={showStatusBadge}
+                cardSize={cardSize}
+                dropFx={dropFx}
+                isDropTarget={Boolean(
+                  activeId &&
+                    hoveredContainer === UNRANKED_ID &&
+                    dragOriginContainer !== UNRANKED_ID,
+                )}
+                emptyLabel={
+                  unrankedQuery
+                    ? `No ${mode === 'anilist_score' ? 'unrated' : 'unranked'} anime match "${unrankedQuery}".`
+                    : 'No unranked anime here. Add anime from AniList or import a list.'
+                }
+              />
             </div>
           </aside>
         </div>

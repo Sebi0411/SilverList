@@ -15,7 +15,7 @@ Do these in order. Push the website first or last, but on the same day: the comm
 
 - [ ] Check that migrations `0002` to `0005` are applied to the live database; run any that are missing, in order
 - [x] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
-- [ ] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt` (covers items 1 and 20)
+- [x] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt` (covers items 1 and 20)
 - [ ] Run `supabase/tests/rls_smoke.sql` in the SQL Editor (it undoes its own changes; a problem shows as an error starting with `FAIL`)
 - [ ] Open one shared list in two browsers and move cards in both, to check live editing
 - [ ] If you have a list with more than 1,000 anime, open it on the live site and check the card count
@@ -26,8 +26,8 @@ Do these in order. Push the website first or last, but on the same day: the comm
 
 Numbers match the project review from 2026-12-22.
 
-- [x] 1. AniList linking fix: code written and tested locally, **not deployed**
-- [x] 2. Profile access fix: migration written and tested locally, **not deployed**
+- [x] 1. AniList linking fix: code written and tested locally, deployed 2026-12-22
+- [x] 2. Profile access fix: migration written and tested locally, deployed 2026-12-22
 - [x] 3. README tells new setups to run all migrations; `AGENTS.md` updated
 - [x] 4. Lists with more than 1,000 anime load in full (goes live with the next push)
 - [x] 5. Switching lists during a live update no longer shows the old list's cards (goes live with the next push)
@@ -45,4 +45,5 @@ Numbers match the project review from 2026-12-22.
 - [x] 17. One shared "add to wheel" function instead of seven copies (goes live with the next push)
 - [x] 18. The wheel page no longer redraws on every spin frame (goes live with the next push)
 - [x] 19. The board and the PNG export share one kanji table; unused `getActiveShareCode` deleted (goes live with the next push)
-- [x] 20. Private AniList imports use large covers, like public ones: code written and tested locally, **not deployed**
+- [x] 20. Private AniList imports use large covers, like public ones: code written and tested locally, deployed 2026-12-22
+- [x] 21. Dragging cards is smoother: only the rows that change are redrawn (goes live with the next push)
