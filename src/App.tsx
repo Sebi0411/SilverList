@@ -43,6 +43,13 @@ import {
   type CardSize,
 } from './lib/cardDisplay';
 import { exportTierListPng } from './lib/exportTierListPng';
+import { moveItemsToTiers, type CardMove } from './lib/games';
+import {
+  readYorozuyaMode,
+  saveYorozuyaMode,
+  YOROZUYA_WORD,
+  yorozuyaComment,
+} from './lib/yorozuya';
 import {
   isSoundMuted,
   playCascadeArrange,
@@ -55,6 +62,7 @@ import {
 const loadMotionFeatures = () => import('./lib/motionFeatures').then((mod) => mod.default);
 
 const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
+const GamesModal = lazy(() => import('./components/GamesModal'));
 const WheelPage = lazy(() =>
   import('./components/WheelPage').then((m) => ({ default: m.WheelPage })),
 );
@@ -184,6 +192,10 @@ export function App() {
   const [shareModalOpen, setShareModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [curtainCallOpen, setCurtainCallOpen] = useState(false);
+  const [gamesOpen, setGamesOpen] = useState(false);
+  /** Opened through a "guess my tiers" link: the board stays hidden until the game is closed. */
+  const [guessChallenge, setGuessChallenge] = useState(false);
+  const [yorozuyaMode, setYorozuyaMode] = useState(readYorozuyaMode);
   const [pendingLocalUploads, setPendingLocalUploads] = useState<TierList[]>([]);
   const [uploadingLocalLists, setUploadingLocalLists] = useState(false);
   const [confirmDeleteListId, setConfirmDeleteListId] = useState<string | null>(null);
@@ -345,6 +357,28 @@ export function App() {
     [showToast, profileIdRef],
   );
 
+  // Hidden switch: typing the word anywhere outside a text field turns the comments on or off.
+  useEffect(() => {
+    let typed = '';
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (e.key.length !== 1 || target?.closest('input, textarea, select')) return;
+      typed = (typed + e.key.toLowerCase()).slice(-YOROZUYA_WORD.length);
+      if (typed !== YOROZUYA_WORD) return;
+      typed = '';
+      const on = !yorozuyaMode;
+      setYorozuyaMode(on);
+      saveYorozuyaMode(on);
+      showToast(
+        on
+          ? 'Yorozuya mode on. We judge anything for money. This one is free.'
+          : 'Yorozuya mode off. The rent is still due.',
+      );
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [yorozuyaMode, showToast]);
+
   // Reset inline delete-list confirmation when switching lists or after a short timeout.
   const [prevActiveListId, setPrevActiveListId] = useState<string | null>(activeList?.id ?? null);
   const currentActiveListId = activeList?.id ?? null;
@@ -486,6 +520,7 @@ export function App() {
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
+      setGuessChallenge(route.playGuess);
 
       if (profile && isSupabaseConfigured) {
         setPendingLocalUploads(getUploadableLocalLists());
@@ -516,6 +551,7 @@ export function App() {
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
+      setGuessChallenge(route.playGuess);
       if (route.isWheel) {
         setActiveTab('wheel');
       } else if (route.listId) {
@@ -748,6 +784,23 @@ export function App() {
   const handleItemsChange = (nextItems: TierItem[]) => {
     setItems(nextItems);
     persistItems(nextItems);
+    const comment = yorozuyaMode ? yorozuyaComment(items, nextItems, tiers) : null;
+    if (comment) showToast(comment);
+  };
+
+  const handlePlaceFromGame = (moves: CardMove[]) => {
+    setGamesOpen(false);
+    handleItemsChange(moveItemsToTiers(items, tiers, moves));
+    playCascadeArrange();
+    showToast(`Placed ${moves.length} anime in your tiers`);
+  };
+
+  const handleCloseGames = () => {
+    setGamesOpen(false);
+    if (guessChallenge && activeList) {
+      setGuessChallenge(false);
+      window.history.replaceState(null, '', `#/list/${activeList.id}`);
+    }
   };
 
   const handleDeleteItem = async (itemId: string) => {
@@ -1436,28 +1489,31 @@ export function App() {
                 </button>
               </div>
 
-              <TierBoard
-                mode={activeList.mode}
-                tiers={tiers}
-                items={items}
-                onItemsChange={handleItemsChange}
-                onHoldUpdates={holdUpdates}
-                onDeleteItem={handleDeleteItem}
-                onAddTier={handleAddTier}
-                onUpdateTier={handleUpdateTier}
-                onDeleteTier={handleDeleteTier}
-                onReorderTier={handleReorderTier}
-                onAutoArrangeByScore={handleAutoArrangeByScore}
-                onOpenImport={() => setImportModalOpen(true)}
-                onAddAnime={handleAddSingleAnime}
-                cardSize={cardSize}
-                showScoreBadge={showScoreBadgeByMode[activeList.mode]}
-                showStatusBadge={showStatusBadge}
-                onChangeCardSize={handleChangeCardSize}
-                onToggleScoreBadge={handleToggleScoreBadge}
-                onToggleStatusBadge={handleToggleStatusBadge}
-                readOnly={readOnly}
-              />
+              {!guessChallenge && (
+                <TierBoard
+                  mode={activeList.mode}
+                  tiers={tiers}
+                  items={items}
+                  onItemsChange={handleItemsChange}
+                  onHoldUpdates={holdUpdates}
+                  onDeleteItem={handleDeleteItem}
+                  onAddTier={handleAddTier}
+                  onUpdateTier={handleUpdateTier}
+                  onDeleteTier={handleDeleteTier}
+                  onReorderTier={handleReorderTier}
+                  onAutoArrangeByScore={handleAutoArrangeByScore}
+                  onOpenImport={() => setImportModalOpen(true)}
+                  onOpenGames={() => setGamesOpen(true)}
+                  onAddAnime={handleAddSingleAnime}
+                  cardSize={cardSize}
+                  showScoreBadge={showScoreBadgeByMode[activeList.mode]}
+                  showStatusBadge={showStatusBadge}
+                  onChangeCardSize={handleChangeCardSize}
+                  onToggleScoreBadge={handleToggleScoreBadge}
+                  onToggleStatusBadge={handleToggleStatusBadge}
+                  readOnly={readOnly}
+                />
+              )}
             </m.div>
           ) : (listLoadError ?? myListsError) ? (
             <m.div
@@ -1619,6 +1675,22 @@ export function App() {
           setAuthModalOpen(true);
         }}
       />
+
+      {(gamesOpen || guessChallenge) && activeList && !loadingList && (
+        <Suspense fallback={null}>
+          <GamesModal
+            key={activeList.id}
+            list={activeList}
+            isCloud={isCloud}
+            tiers={tiers}
+            items={items}
+            readOnly={readOnly}
+            challenge={guessChallenge}
+            onPlace={handlePlaceFromGame}
+            onClose={handleCloseGames}
+          />
+        </Suspense>
+      )}
 
       {curtainCallOpen && activeList && (
         <Suspense fallback={null}>

@@ -1237,6 +1237,45 @@ export async function fetchAniListMediaDetails(
   return details;
 }
 
+const averageScoreCache = new Map<number, number | null>();
+
+/** AniList's average score (0-100) by anime id. Anime without one are left out. */
+export async function fetchAniListAverages(
+  anilistIds: readonly number[],
+  signal?: AbortSignal,
+): Promise<Map<number, number>> {
+  const missing = [...new Set(anilistIds)].filter((id) => id > 0 && !averageScoreCache.has(id));
+  for (let i = 0; i < missing.length; i += 50) {
+    const ids = missing.slice(i, i + 50);
+    const res = await fetch(ANILIST_GRAPHQL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        query:
+          'query ($ids: [Int]) { Page(page: 1, perPage: 50) { media(id_in: $ids, type: ANIME) { id averageScore } } }',
+        variables: { ids },
+      }),
+      signal,
+    });
+    if (res.status === 429) {
+      throw new Error('AniList is getting too many requests. Wait a minute and try again.');
+    }
+    if (!res.ok) throw new Error('Could not reach AniList right now.');
+    const payload = await res.json();
+    if (!payload.data?.Page?.media) throw new Error('Could not reach AniList right now.');
+    for (const id of ids) averageScoreCache.set(id, null);
+    for (const media of payload.data.Page.media as { id: number; averageScore: number | null }[]) {
+      averageScoreCache.set(media.id, media.averageScore);
+    }
+  }
+  const averages = new Map<number, number>();
+  for (const id of anilistIds) {
+    const average = averageScoreCache.get(id);
+    if (average) averages.set(id, average);
+  }
+  return averages;
+}
+
 export async function fetchCollaborators(listId: string): Promise<Collaborator[]> {
   if (!isSupabaseConfigured) return [];
   const supabase = getSupabase()!;

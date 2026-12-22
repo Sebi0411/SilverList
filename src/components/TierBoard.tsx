@@ -38,6 +38,7 @@ import {
   Palette,
   X,
   Dices,
+  Gamepad2,
   MoreVertical,
   SlidersHorizontal,
 } from 'lucide-react';
@@ -60,6 +61,7 @@ import { AniListSearchInput } from './AniListSearchInput';
 import type { AniListSearchResult } from '../lib/storage';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import { playTierDrop } from '../lib/wheelSound';
+import { moveItemsToTiers } from '../lib/games';
 
 const UNRANKED_ID = '__unranked__';
 
@@ -83,6 +85,7 @@ interface TierBoardProps {
   onReorderTier: (tierId: string, direction: 'up' | 'down') => void;
   onAutoArrangeByScore: () => void;
   onOpenImport: () => void;
+  onOpenGames: () => void;
   onAddAnime?: (anime: AniListSearchResult) => Promise<void> | void;
   cardSize: CardSize;
   showScoreBadge: boolean;
@@ -535,6 +538,7 @@ export function TierBoard({
   onReorderTier,
   onAutoArrangeByScore,
   onOpenImport,
+  onOpenGames,
   onAddAnime,
   cardSize,
   showScoreBadge,
@@ -1046,31 +1050,7 @@ export function TierBoard({
   };
 
   const handleAssignItemToTier = (itemId: string, targetTierId: string | null) => {
-    const grouped = new Map<string, TierItem[]>();
-    for (const tier of tiers) grouped.set(tier.id, []);
-    grouped.set(UNRANKED_ID, []);
-
-    let moving: TierItem | null = null;
-    for (const item of [...items].sort((a, b) => a.position - b.position)) {
-      if (item.id === itemId) {
-        moving = { ...item, tier_id: targetTierId };
-        continue;
-      }
-      const key = item.tier_id && grouped.has(item.tier_id) ? item.tier_id : UNRANKED_ID;
-      grouped.get(key)!.push(item);
-    }
-    if (!moving) return;
-
-    const targetKey = targetTierId && grouped.has(targetTierId) ? targetTierId : UNRANKED_ID;
-    grouped.get(targetKey)!.push(moving);
-
-    const updated: TierItem[] = [];
-    for (const [, list] of grouped.entries()) {
-      list.forEach((item, idx) => {
-        updated.push({ ...item, position: idx });
-      });
-    }
-    onItemsChange(updated);
+    onItemsChange(moveItemsToTiers(items, tiers, [{ itemId, tierId: targetTierId }]));
     triggerDropFx(itemId, targetTierId);
   };
 
@@ -1233,7 +1213,7 @@ export function TierBoard({
           </div>
         </div>
 
-        <div className="flex w-full items-center gap-1.5 sm:gap-2 lg:w-auto">
+        <div className="flex w-full flex-wrap items-center gap-1.5 sm:gap-2 lg:w-auto">
           {unrankedItems.length > 0 && (
             <button
               onClick={() => setRouletteOpen(true)}
@@ -1243,6 +1223,18 @@ export function TierBoard({
               <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
                 <Dices className="h-4 w-4 shrink-0" />
                 <span>Roulette</span>
+              </span>
+            </button>
+          )}
+          {items.length > 0 && (
+            <button
+              onClick={onOpenGames}
+              className="inline-flex flex-1 items-center justify-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-2.5 py-2 text-xs font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
+              title="Play a game with this list"
+            >
+              <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                <Gamepad2 className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+                <span>Games</span>
               </span>
             </button>
           )}

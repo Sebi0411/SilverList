@@ -6,6 +6,7 @@ A free, personal, collaborative anime tier list web app built with **Vite + Reac
 
 - **Manual Tier List tab:** Import anime from AniList and drag-and-drop entries across custom tiers (add, rename, recolor, reorder, delete rows).
 - **Auto-Score Tiers tab:** Import an AniList anime list and automatically bucket entries into tiers based on profile scores (normalized to 1–10 / unrated). You can also drag cards to override or click **Re-arrange by Score**.
+- **Games:** The Games button on a list opens This or That (picks build your tiers), Blind Ranking, the Hot Take Meter (your list against AniList's averages), Guess My Tiers (with a challenge link for public lists), and Guess the Anime.
 - **Public imports work with zero backend:** AniList's GraphQL API supports browser CORS, so public username imports work directly from the browser even in Demo Mode.
 - **Collaborative Editing (Both Modes):**
   - **Account-based sharing:** Owners can invite signed-in friends by email as `editor` or `viewer`.
