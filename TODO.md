@@ -15,23 +15,16 @@ Do these in order. Push the website first or last, but on the same day: the comm
 
 - [ ] Check that migrations `0002` to `0005` are applied to the live database; run any that are missing, in order
 - [ ] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
-- [ ] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt`
+- [ ] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt` (covers items 1 and 20)
 - [ ] Run `supabase/tests/rls_smoke.sql` in the SQL Editor (it undoes its own changes; a problem shows as an error starting with `FAIL`)
 - [ ] Open one shared list in two browsers and move cards in both, to check live editing
 - [ ] If you have a list with more than 1,000 anime, open it on the live site and check the card count
 - [ ] On the live site, sign in with AniList and with Google, and check that both work
 - [ ] If someone says their AniList link is gone, ask them to link it again from their Google login
 
-## Code fixes still open
-
-Numbers match the project review from 2026-12-22. We do three at a time, in order.
-
-### Nice to have
-
-- [ ] 19. Share one kanji table; delete the unused `getActiveShareCode`
-- [ ] 20. Use large covers for private AniList imports (needs another function deploy)
-
 ## Done
+
+Numbers match the project review from 2026-12-22.
 
 - [x] 1. AniList linking fix: code written and tested locally, **not deployed**
 - [x] 2. Profile access fix: migration written and tested locally, **not deployed**
@@ -51,3 +44,5 @@ Numbers match the project review from 2026-12-22. We do three at a time, in orde
 - [x] 16. Enter opens a card and Space moves it; pop-ups are marked as dialogs and take the keyboard focus (goes live with the next push)
 - [x] 17. One shared "add to wheel" function instead of seven copies (goes live with the next push)
 - [x] 18. The wheel page no longer redraws on every spin frame (goes live with the next push)
+- [x] 19. The board and the PNG export share one kanji table; unused `getActiveShareCode` deleted (goes live with the next push)
+- [x] 20. Private AniList imports use large covers, like public ones: code written and tested locally, **not deployed**

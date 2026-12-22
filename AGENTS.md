@@ -58,7 +58,7 @@ src/
     __tests__/                          # Vitest unit tests
     anilistAuth.ts                      # AniList OAuth2 redirect + callback handling
     canvasFx.ts                         # Tiny pub/sub that lets any component trigger EdoCanvas bursts
-    cardDisplay.ts                      # Card sizes, badge styles, and their saved preferences
+    cardDisplay.ts                      # Card sizes, badge styles, tier kanji, and their saved preferences
     colorUtils.ts                       # Dark/light check for tier colors
     curtainAudio.ts                     # Web Audio sounds for the Shrine / Curtain Call view
     dialogProps.ts                      # Dialog role, label and focus handling shared by every pop-up

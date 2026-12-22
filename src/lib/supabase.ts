@@ -80,7 +80,3 @@ export async function getFunctionErrorMessage(
   }
   return error.message;
 }
-
-export function getActiveShareCode(): string | null {
-  return activeShareCode;
-}

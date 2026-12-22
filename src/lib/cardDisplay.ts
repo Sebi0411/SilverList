@@ -144,3 +144,22 @@ export function saveStoredStatusBadge(enabled: boolean): void {
     // ignore storage errors
   }
 }
+
+const KANJI_BY_LETTER: Record<string, string> = {
+  S: '極',
+  'S+': '神',
+  SS: '神',
+  A: '優',
+  B: '良',
+  C: '可',
+  D: '凡',
+  E: '劣',
+  F: '外',
+};
+const KANJI_FALLBACK = ['極', '優', '良', '可', '凡', '劣', '外', '魂'];
+
+/** Brush-calligraphy character shown behind a tier label. */
+export function getTierKanji(label: string, index: number): string {
+  const key = label.trim().toUpperCase();
+  return KANJI_BY_LETTER[key] ?? KANJI_FALLBACK[index % KANJI_FALLBACK.length];
+}

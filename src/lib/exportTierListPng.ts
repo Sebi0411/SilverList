@@ -1,24 +1,6 @@
 import type { TierItem, TierList, TierRow } from '../types';
 import { isDarkHexColor } from './colorUtils';
-import { WATCH_STATUS_BADGES, type CardSize } from './cardDisplay';
-
-const KANJI_BY_LETTER: Record<string, string> = {
-  S: '極',
-  'S+': '神',
-  SS: '神',
-  A: '優',
-  B: '良',
-  C: '可',
-  D: '凡',
-  E: '劣',
-  F: '外',
-};
-const KANJI_FALLBACK = ['極', '優', '良', '可', '凡', '劣', '外', '魂'];
-
-function getTierKanji(label: string, index: number): string {
-  const key = label.trim().toUpperCase();
-  return KANJI_BY_LETTER[key] ?? KANJI_FALLBACK[index % KANJI_FALLBACK.length];
-}
+import { getTierKanji, WATCH_STATUS_BADGES, type CardSize } from './cardDisplay';
 
 const PNG_CARD_SIZES: Record<CardSize, { w: number; h: number; gap: number }> = {
   compact: { w: 94, h: 130, gap: 10 },

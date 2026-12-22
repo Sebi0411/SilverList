@@ -46,6 +46,7 @@ import {
   CARD_SIZE_CLASSES,
   CARD_SIZE_LABELS,
   CARD_SIZE_ORDER,
+  getTierKanji,
   WATCH_STATUS_BADGES,
   type CardSize,
 } from '../lib/cardDisplay';
@@ -60,24 +61,6 @@ import { emitCanvasBurst } from '../lib/canvasFx';
 import { playTierDrop } from '../lib/wheelSound';
 
 const UNRANKED_ID = '__unranked__';
-
-const KANJI_BY_LETTER: Record<string, string> = {
-  S: '極',
-  'S+': '神',
-  SS: '神',
-  A: '優',
-  B: '良',
-  C: '可',
-  D: '凡',
-  E: '劣',
-  F: '外',
-};
-const KANJI_FALLBACK = ['極', '優', '良', '可', '凡', '劣', '外', '魂'];
-
-function getTierKanji(label: string, index: number): string {
-  const key = label.trim().toUpperCase();
-  return KANJI_BY_LETTER[key] ?? KANJI_FALLBACK[index % KANJI_FALLBACK.length];
-}
 
 interface DropFxState {
   id: string;
