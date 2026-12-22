@@ -40,6 +40,22 @@ export function shuffleArray<T>(items: readonly T[]): T[] {
   return next;
 }
 
+export const MAX_SHARED_ENTRIES = 60;
+
+const ANILIST_COVER_PREFIX = 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/';
+
+/** Builds the `#/wheel?items=<base64>` hash. AniList cover links lose their common prefix to keep it short. */
+export function buildSharedWheelHash(entries: readonly WheelEntry[]): string {
+  const compact = entries.slice(0, MAX_SHARED_ENTRIES).map((e) => ({
+    l: e.label,
+    ...(e.weight > 1 ? { w: e.weight } : {}),
+    ...(e.anilist_id ? { a: e.anilist_id } : {}),
+    ...(e.cover_url ? { c: e.cover_url.replace(ANILIST_COVER_PREFIX, '') } : {}),
+  }));
+  const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(compact))));
+  return `#/wheel?items=${encodeURIComponent(encoded)}`;
+}
+
 /** Parses shared Wheel entries from a `#/wheel?items=<base64>` hash string. */
 export function parseSharedEntriesFromHash(
   hash: string = typeof window !== 'undefined' ? window.location.hash : '',
@@ -57,7 +73,7 @@ export function parseSharedEntriesFromHash(
       .filter((item): item is { l: string; w?: unknown; a?: unknown; c?: unknown } =>
         Boolean(item && typeof item === 'object' && typeof item.l === 'string' && item.l.trim().length > 0),
       )
-      .slice(0, 60)
+      .slice(0, MAX_SHARED_ENTRIES)
       .map((item, idx) => {
         const rawWeight = Number(item.w);
         const weight = Number.isFinite(rawWeight) ? Math.min(5, Math.max(1, rawWeight)) : 1;
@@ -70,7 +86,13 @@ export function parseSharedEntriesFromHash(
           color: SLICE_PALETTE[idx % SLICE_PALETTE.length],
           weight,
           anilist_id,
-          cover_url: typeof item.c === 'string' ? item.c : null,
+          // Older links carry the full cover URL.
+          cover_url:
+            typeof item.c === 'string'
+              ? /^[a-z]+:/i.test(item.c)
+                ? item.c
+                : ANILIST_COVER_PREFIX + item.c
+              : null,
         };
       });
     return entries.length > 0 ? entries : null;

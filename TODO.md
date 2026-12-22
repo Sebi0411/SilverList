@@ -7,11 +7,11 @@ Tick things off as you go. Add new manual steps under "Waiting on you".
 ### On this computer
 
 - [x] Run `npm install` (done 2026-12-22)
-- [ ] Review, commit and push the changes from 2026-12-22 (review items 1 to 12)
+- [ ] Review the commits on branch `review-fixes`. Push them all at once when you have Supabase access again: `git push origin review-fixes:main`
 
 ### When you have Supabase access again
 
-Do these in order. The website can be pushed before or after.
+Do these in order. Push the website first or last, but on the same day: the commits describe problems that stay open on the live site until these steps are done.
 
 - [ ] Check that migrations `0002` to `0005` are applied to the live database; run any that are missing, in order
 - [ ] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
@@ -28,9 +28,6 @@ Numbers match the project review from 2026-12-22. We do three at a time, in orde
 
 ### Should fix
 
-- [ ] 13. Shorten wheel links so they fit in a Discord message
-- [ ] 14. Run lint and tests before each deploy
-- [ ] 15. Roulette spins again when a friend edits the list
 - [ ] 16. Let keyboard users open cards; mark pop-ups as dialogs
 - [ ] 17. Merge the seven copies of the "add to wheel" code
 
@@ -54,3 +51,6 @@ Numbers match the project review from 2026-12-22. We do three at a time, in orde
 - [x] 10. Signing out from a private list opens your local lists instead of an error (goes live with the next push)
 - [x] 11. The Undo button closes when you switch lists (goes live with the next push)
 - [x] 12. Show the real error message when AniList sign-in fails (goes live with the next push)
+- [x] 13. Wheel links are shorter: about 18 anime fit in a Discord message, up from 10; the app says so when a link leaves out entries past 60 (goes live with the next push)
+- [x] 14. Lint and tests run before each deploy; a failure stops the deploy (starts with the next push)
+- [x] 15. Roulette no longer spins again when a friend edits the list (goes live with the next push)

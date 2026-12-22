@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { m } from 'framer-motion';
 import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
@@ -40,7 +40,7 @@ export function RouletteModal({
     }
   };
 
-  const spin = useCallback(() => {
+  const spin = () => {
     if (unrankedItems.length === 0) return;
     clearTimers();
     setSpinning(true);
@@ -86,19 +86,22 @@ export function RouletteModal({
     };
 
     tick();
-  }, [unrankedItems]);
+  };
+
+  // Spins on open only: a friend's edit changes `unrankedItems` and must not start a new spin.
+  const spinOnOpen = useEffectEvent(spin);
 
   useEffect(() => {
     if (!isOpen) {
       clearTimers();
       return;
     }
-    const startTimer = window.setTimeout(spin, 0);
+    const startTimer = window.setTimeout(() => spinOnOpen(), 0);
     return () => {
       window.clearTimeout(startTimer);
       clearTimers();
     };
-  }, [isOpen, spin]);
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;

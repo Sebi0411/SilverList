@@ -54,7 +54,13 @@ const PTW_USER_KEY = 'silverlist_ptw_user_v1';
 const WHEEL_PICKS_KEY = 'silverlist_wheel_picks_v1';
 const WHEEL_ANIME_MIME = 'application/x-silverlist-anime';
 
-import { parseSharedEntriesFromHash, shuffleArray, SLICE_PALETTE } from '../lib/wheelUtils';
+import {
+  buildSharedWheelHash,
+  MAX_SHARED_ENTRIES,
+  parseSharedEntriesFromHash,
+  shuffleArray,
+  SLICE_PALETTE,
+} from '../lib/wheelUtils';
 
 /**
  * Picks `count` colors minimizing duplicates across `existing` (and `reserve`, e.g. eliminated
@@ -716,17 +722,13 @@ export function WheelPage({
       return;
     }
     try {
-      const compact = entries.map((e) => ({
-        l: e.label,
-        ...(e.weight > 1 ? { w: e.weight } : {}),
-        ...(e.anilist_id ? { a: e.anilist_id } : {}),
-        ...(e.cover_url ? { c: e.cover_url } : {}),
-      }));
-      const encoded = btoa(unescape(encodeURIComponent(JSON.stringify(compact))));
       const baseUrl = `${window.location.origin}${window.location.pathname}`;
-      const shareUrl = `${baseUrl}#/wheel?items=${encodeURIComponent(encoded)}`;
-      await navigator.clipboard.writeText(shareUrl);
-      onShowToast('Copied shareable Wheel link!');
+      await navigator.clipboard.writeText(baseUrl + buildSharedWheelHash(entries));
+      onShowToast(
+        entries.length > MAX_SHARED_ENTRIES
+          ? `Copied a link with the first ${MAX_SHARED_ENTRIES} of ${entries.length} entries.`
+          : 'Copied shareable Wheel link!',
+      );
     } catch {
       onShowToast('Could not copy Wheel link.', 'err');
     }

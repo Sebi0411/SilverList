@@ -19,7 +19,7 @@ SilverList is a free-tier, collaborative anime hub hosted on **GitHub Pages** an
 ## Key Files
 
 ```text
-.github/workflows/deploy.yml            # GitHub Pages build & deploy (uses Repository secrets)
+.github/workflows/deploy.yml            # Lint, tests, GitHub Pages build & deploy (uses Repository secrets)
 IDEAS.md                                # Running backlog of UI/UX and feature ideas
 TODO.md                                 # Open fixes and manual steps (Supabase deploys) still to do
 supabase/
@@ -69,7 +69,7 @@ src/
     supabase.ts                         # Supabase client factory with `x-share-code` header support
     syncGate.ts                         # Decides when the open list may reload (not during a drag or save)
     wheelSound.ts                       # Zero-dependency Web Audio synthesizer for Wheel tick & chime styles
-    wheelUtils.ts                       # Slice palette, shuffle, and shared-wheel link parsing
+    wheelUtils.ts                       # Slice palette, shuffle, and shared-wheel link building and parsing
 ```
 
 ## Commands
