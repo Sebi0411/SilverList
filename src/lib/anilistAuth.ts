@@ -1,4 +1,4 @@
-import { getSupabase } from './supabase';
+import { getFunctionErrorMessage, getSupabase } from './supabase';
 
 const OAUTH_STATE_KEY = 'silverlist_anilist_oauth_state';
 const OAUTH_MODE_KEY = 'silverlist_anilist_oauth_mode';
@@ -133,7 +133,7 @@ export async function handleAniListOAuthCallbackIfPresent(): Promise<AniListCall
   if (error || data?.error) {
     return {
       handled: true,
-      error: data?.error ?? error?.message ?? 'Failed to verify AniList login.',
+      error: await getFunctionErrorMessage(data, error, 'Failed to verify AniList login.'),
     };
   }
 

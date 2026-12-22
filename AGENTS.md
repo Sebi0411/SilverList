@@ -22,7 +22,13 @@ SilverList is a free-tier, collaborative anime hub hosted on **GitHub Pages** an
 .github/workflows/deploy.yml            # GitHub Pages build & deploy (uses Repository secrets)
 IDEAS.md                                # Running backlog of UI/UX and feature ideas
 supabase/
-  migrations/0001_init.sql              # Tables, RLS policies, RPCs, Realtime publication
+  migrations/                           # Run all files in number order
+    0001_init.sql                       # Tables, RLS policies, RPCs
+    0002_security_fixes.sql             # Locked AniList identity, private share codes, protected list columns
+    0003_collaborators_rls.sql          # Collaborator rows visible only to the owner and that collaborator
+    0004_move_items_rpc.sql             # `move_items` RPC used to save card moves
+    0005_realtime_and_updated_at.sql    # Tables out of the Realtime publication, `updated_at` bumps
+  tests/rls_smoke.sql                   # Security checks to run in the SQL Editor (rolls back)
   functions/anilist-auth/index.ts       # OAuth2 code exchange, account linking, private list fetch
 src/
   App.tsx                               # Auth init, hash routing (#/list, #/wheel), Realtime, theme state
@@ -30,6 +36,7 @@ src/
   types.ts                              # Shared interfaces (ListMode, AppTab, WheelEntry, TierItem, etc.)
   components/
     AmbientBackdrop.tsx                 # Fixed GPU-composited Edo cloud swirls, drifting motes, Yato vignette
+    AniListSearchInput.tsx              # Live AniList search box used by tier lists and The Wheel
     AuthModal.tsx                       # Google + AniList sign-in / link modal
     CardInspectModal.tsx                # Click-to-inspect modal with live AniList media details & quick-move
     CurtainCallModal.tsx                # "Shrine" three.js 3D showcase of the list (lazy-loaded, large chunk)
@@ -42,14 +49,25 @@ src/
     TierBoard.tsx                       # Drag-and-drop board, debounced cross-tier preview, sticky Unranked Pool
     TierColorPicker.tsx                 # HSV color picker for tier rows
     WheelPage.tsx                       # The Wheel™ tab: SVG wheel, Classic/Elimination, Plan to Watch pool
+  hooks/
+    useAuth.ts                          # Session, profile loading, OAuth callback, sign-out
+    useListSync.ts                      # Realtime broadcast + presence for the open list
   lib/
+    __tests__/                          # Vitest unit tests
     anilistAuth.ts                      # AniList OAuth2 redirect + callback handling
     canvasFx.ts                         # Tiny pub/sub that lets any component trigger EdoCanvas bursts
+    cardDisplay.ts                      # Card sizes, badge styles, and their saved preferences
+    colorUtils.ts                       # Dark/light check for tier colors
     curtainAudio.ts                     # Web Audio sounds for the Shrine / Curtain Call view
+    exportTierListPng.ts                # Draws the board to a canvas and downloads it as PNG
+    hashRoute.ts                        # Parses `#/list/...` and `#/wheel` routes
+    motionFeatures.ts                   # Lazy-loaded framer-motion feature bundle
     sampleData.ts                       # Default manual/score tiers, sample anime, score matching
     storage.ts                          # Supabase + localStorage repository, local-list upload on sign-in, AniList GraphQL client/details cache
     supabase.ts                         # Supabase client factory with `x-share-code` header support
+    syncGate.ts                         # Decides when the open list may reload (not during a drag or save)
     wheelSound.ts                       # Zero-dependency Web Audio synthesizer for Wheel tick & chime styles
+    wheelUtils.ts                       # Slice palette, shuffle, and shared-wheel link parsing
 ```
 
 ## Commands
@@ -59,6 +77,8 @@ npm install      # Install dependencies
 npm run dev      # Start local Vite dev server (http://localhost:5173)
 npm run build    # Type-check (`tsc -b`) and build static bundle into `dist/`
 npm run preview  # Preview production build locally
+npm run lint     # ESLint
+npm test         # Vitest unit tests
 ```
 
 ## Conventions & Guardrails
@@ -70,6 +90,7 @@ npm run preview  # Preview production build locally
    - Guest editing works by sending the `x-share-code` request header (`setShareCodeHeader` in `src/lib/supabase.ts`), checked by `public.can_view_list` / `public.can_edit_list` in Postgres.
    - Account-based invites use the `public.add_collaborator_by_email` RPC.
    - Live sync uses Realtime **broadcast** on the `silverlist:<listId>` channel: after a save lands, the client sends `changed` and peers refetch with their own client. Don't switch back to `postgres_changes`: Realtime's RLS check never sees a guest's `x-share-code`, so guests would miss updates.
+   - Wrap every save of the open list in `runSave` (from `useListSync`). It holds back reloads until the save lands and reloads the board if the save fails. Reloads also wait while a card is being dragged. The rules live in `src/lib/syncGate.ts`.
    - Cloud item saves send only the cards whose `tier_id`/`position` changed, so a stale client can't overwrite others' moves.
    - Keep `tier_lists.mode` restricted to `'manual' | 'anilist_score'` in Supabase; `The Wheel™` is a client-side `AppTab` (`localStorage` + URL share links) that does not require DB schema changes.
 3. **Secrets & Environment Variables:**
@@ -85,6 +106,6 @@ npm run preview  # Preview production build locally
    - Avoid `backdrop-blur` on large scrolling containers or repeated cards, and keep fixed ambient glows on the dedicated `AmbientBackdrop` fixed layer (never `background-attachment: fixed`) to keep scrolling smooth with 80+ anime cards.
    - Keep `CardInspectModal` extra AniList metadata fetched live on-demand via `fetchAniListMediaDetails` (in-memory session cache) rather than duplicating metadata columns in Supabase.
 6. **Verification:**
-   - Run `npm run build` after code changes to verify both TypeScript strict checks (`tsc -b`) and the Vite production bundle succeed.
+   - Run `npm run lint` and `npm test` after code changes, and `npm run build` to verify both TypeScript strict checks (`tsc -b`) and the Vite production bundle succeed.
 7. **AniList score normalization:**
    - Always request `score(format: POINT_10)` in GraphQL queries and round to integer `0–10` so auto-score tier matching stays consistent across users' different AniList score formats.

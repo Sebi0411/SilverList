@@ -58,7 +58,7 @@ const CurtainCallModal = lazy(() => import('./components/CurtainCallModal'));
 const WheelPage = lazy(() =>
   import('./components/WheelPage').then((m) => ({ default: m.WheelPage })),
 );
-import { isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
+import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './lib/supabase';
 import {
   addAnimeToListsUnranked,
   addSingleAnimeItem,
@@ -73,6 +73,7 @@ import {
   importAnimeEntries,
   removeItem,
   saveItemsOrder,
+  skipCardsMovedByOthers,
   updateListMeta,
   uploadLocalList,
   upsertTier,
@@ -158,6 +159,10 @@ export function App() {
   const [items, setItems] = useState<TierItem[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [listLoadError, setListLoadError] = useState<string | null>(null);
+  /** Set while the user's own lists could not be loaded, so an empty result isn't shown as "no lists". */
+  const [myListsError, setMyListsError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const lastProfileIdRef = useRef<string | null>(null);
 
   const [shareCodeInUrl, setShareCodeInUrl] = useState<string | null>(null);
   const [activeListIsCloud, setActiveListIsCloud] = useState(false);
@@ -286,7 +291,7 @@ export function App() {
     [],
   );
 
-  const { presenceMembers, notifyPeers } = useListSync({
+  const { presenceMembers, notifyPeers, holdUpdates, runSave, isStale } = useListSync({
     isCloud,
     activeListId: activeList?.id ?? null,
     profile,
@@ -346,6 +351,8 @@ export function App() {
   if (prevActiveListId !== currentActiveListId) {
     setPrevActiveListId(currentActiveListId);
     setConfirmDeleteListId(null);
+    // An Undo button belongs to the list it was shown for.
+    setToast((cur) => (cur?.action ? null : cur));
   }
 
   useEffect(() => {
@@ -376,6 +383,27 @@ export function App() {
     };
   }, [listMenuOpen]);
 
+  const refreshMyLists = async (
+    userId: string | null,
+    isCurrent: () => boolean = () => true,
+  ): Promise<TierList[]> => {
+    try {
+      const myLists = applySavedListOrder(await fetchMyLists(userId), userId);
+      if (isCurrent()) {
+        setLists(myLists);
+        setMyListsError(null);
+      }
+      return myLists;
+    } catch (err) {
+      if (isCurrent()) {
+        const message = `Could not load your lists (${getErrorMessage(err, 'network or server error')}). They are not deleted. Check your connection and try again.`;
+        setMyListsError(message);
+        showToast(message, 'err');
+      }
+      return [];
+    }
+  };
+
   const handleUploadPendingLocalLists = async () => {
     if (!profile || pendingLocalUploads.length === 0 || uploadingLocalLists) return;
     setUploadingLocalLists(true);
@@ -396,8 +424,7 @@ export function App() {
     setPendingLocalUploads(failed);
 
     if (moved.size > 0) {
-      const myLists = applySavedListOrder(await fetchMyLists(profile.id), profile.id);
-      setLists(myLists);
+      const myLists = await refreshMyLists(profile.id);
 
       const activeMovedId = activeList ? moved.get(activeList.id) : undefined;
       if (activeMovedId) {
@@ -432,8 +459,7 @@ export function App() {
     if (!profile) return;
     const newId = await uploadLocalList(listId, profile.id);
     setPendingLocalUploads((prev) => prev.filter((l) => l.id !== listId));
-    const myLists = applySavedListOrder(await fetchMyLists(profile.id), profile.id);
-    setLists(myLists);
+    await refreshMyLists(profile.id);
     window.history.replaceState(null, '', `#/list/${newId}`);
     await openList(newId, null);
     showToast('Uploaded list to your account');
@@ -444,8 +470,19 @@ export function App() {
     if (!authReady) return;
     let active = true;
 
+    const signedOut = lastProfileIdRef.current !== null && !profile;
+    lastProfileIdRef.current = profile?.id ?? null;
+
     const loadInitial = async () => {
       setLoadingList(true);
+      setLists([]);
+      // Signing out ends access to a private list, so don't try to open it again.
+      if (signedOut && activeList && activeListIsCloud && !activeList.is_public) {
+        const { listId, shareCode } = parseHashRoute();
+        if (listId && !shareCode) {
+          window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        }
+      }
       const route = parseHashRoute();
       setShareCodeInUrl(route.shareCode);
       setShareCodeHeader(route.shareCode);
@@ -457,9 +494,8 @@ export function App() {
       }
 
       const routeListId = route.listId;
-      const myLists = applySavedListOrder(await fetchMyLists(profile?.id ?? null), profile?.id ?? null);
+      const myLists = await refreshMyLists(profile?.id ?? null, () => active);
       if (!active) return;
-      setLists(myLists);
 
       if (route.isWheel) {
         setActiveTab('wheel');
@@ -491,7 +527,7 @@ export function App() {
       active = false;
       window.removeEventListener('hashchange', onHashChange);
     };
-  }, [authReady, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authReady, profile?.id, loadAttempt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Tell other open clients to refetch after a save has landed.
   // (Realtime sync & presence live in useListSync.)
@@ -681,21 +717,30 @@ export function App() {
 
 
 
+  // Undo for a failed save. Pass it to `runSave`, which prefers reloading from the server.
+  const restoreBoard = () => {
+    setTiers(tiers);
+    setItems(items);
+  };
+
   // Cloud saves send only the cards whose tier or position changed, so a stale copy of the
   // list can't overwrite moves other collaborators made. localStorage needs the full list.
   const persistItems = (nextItems: TierItem[]) => {
-    const prevItems = items;
     let toSave = nextItems;
     if (isCloud) {
-      const prevById = new Map(prevItems.map((i) => [i.id, i]));
+      const prevById = new Map(items.map((i) => [i.id, i]));
       toSave = nextItems.filter((n) => {
         const p = prevById.get(n.id);
         return !p || p.tier_id !== n.tier_id || p.position !== n.position;
       });
       if (toSave.length === 0) return;
     }
-    saveItemsOrder(toSave, isCloud).then(notifyPeers, (err) => {
-      setItems(prevItems);
+    const save = async () => {
+      const supabase = isCloud && isStale() ? getSupabase() : null;
+      const moves = supabase ? await skipCardsMovedByOthers(supabase, items, toSave) : toSave;
+      await saveItemsOrder(moves, isCloud);
+    };
+    runSave(save, restoreBoard).then(notifyPeers, (err) => {
       showToast(getErrorMessage(err, 'Could not save your change, so it was undone.'), 'err');
     });
   };
@@ -706,13 +751,11 @@ export function App() {
   };
 
   const handleDeleteItem = async (itemId: string) => {
-    const prevItems = items;
     setItems((prev) => prev.filter((i) => i.id !== itemId));
     try {
-      await removeItem(itemId, isCloud);
+      await runSave(() => removeItem(itemId, isCloud), restoreBoard);
       notifyPeers();
     } catch (err) {
-      setItems(prevItems);
       showToast(getErrorMessage(err, 'Failed to remove anime.'), 'err');
     }
   };
@@ -739,23 +782,20 @@ export function App() {
       row.addEventListener('animationend', () => row.classList.remove('tier-row-added'), { once: true });
     });
     try {
-      const saved = await upsertTier(newTier, isCloud);
+      const saved = await runSave(() => upsertTier(newTier, isCloud), restoreBoard);
       setTiers((prev) => prev.map((t) => (t.id === newTier.id ? saved : t)));
       notifyPeers();
     } catch (err) {
-      setTiers((prev) => prev.filter((t) => t.id !== newTier.id));
       showToast(getErrorMessage(err, 'Failed to add tier.'), 'err');
     }
   };
 
   const handleUpdateTier = async (updated: TierRow) => {
-    const prevTiers = tiers;
     setTiers((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
     try {
-      await upsertTier(updated, isCloud);
+      await runSave(() => upsertTier(updated, isCloud), restoreBoard);
       notifyPeers();
     } catch (err) {
-      setTiers(prevTiers);
       showToast(getErrorMessage(err, 'Failed to update tier.'), 'err');
     }
   };
@@ -764,8 +804,6 @@ export function App() {
     const deletedTier = tiers.find((t) => t.id === tierId);
     if (!deletedTier) return;
 
-    const prevTiers = tiers;
-    const prevItems = items;
     const affectedItems = items.filter((i) => i.tier_id === tierId);
     const affectedById = new Map(affectedItems.map((i) => [i.id, i]));
     const cloudAtDelete = isCloud;
@@ -773,7 +811,7 @@ export function App() {
     setTiers((prev) => prev.filter((t) => t.id !== tierId));
     setItems((prev) => prev.map((i) => (i.tier_id === tierId ? { ...i, tier_id: null } : i)));
 
-    const deletePromise = deleteTierRow(tierId, cloudAtDelete);
+    const deletePromise = runSave(() => deleteTierRow(tierId, cloudAtDelete), restoreBoard);
 
     const handleUndo = async () => {
       setToast(null);
@@ -799,11 +837,13 @@ export function App() {
       setItems(restoredAllItems);
 
       try {
-        await upsertTier(deletedTier, cloudAtDelete);
-        const itemsToPersist = cloudAtDelete ? restoredAffected : restoredAllItems;
-        if (itemsToPersist.length > 0) {
-          await saveItemsOrder(itemsToPersist, cloudAtDelete);
-        }
+        await runSave(async () => {
+          await upsertTier(deletedTier, cloudAtDelete);
+          const itemsToPersist = cloudAtDelete ? restoredAffected : restoredAllItems;
+          if (itemsToPersist.length > 0) {
+            await saveItemsOrder(itemsToPersist, cloudAtDelete);
+          }
+        });
         notifyPeers();
         showToast(`Restored tier "${deletedTier.label}"`);
       } catch (err) {
@@ -823,8 +863,6 @@ export function App() {
       await deletePromise;
       notifyPeers();
     } catch (err) {
-      setTiers(prevTiers);
-      setItems(prevItems);
       showToast(getErrorMessage(err, 'Failed to delete tier.'), 'err');
     }
   };
@@ -834,28 +872,27 @@ export function App() {
     const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
     if (idx === -1 || swapIdx < 0 || swapIdx >= tiers.length) return;
 
-    const prevTiers = tiers;
     const next = [...tiers];
     [next[idx], next[swapIdx]] = [next[swapIdx], next[idx]];
     const normalized = next.map((t, i) => ({ ...t, position: i }));
     setTiers(normalized);
     try {
-      await Promise.all([
-        upsertTier(normalized[idx], isCloud),
-        upsertTier(normalized[swapIdx], isCloud),
-      ]);
+      await runSave(
+        () =>
+          Promise.all([
+            upsertTier(normalized[idx], isCloud),
+            upsertTier(normalized[swapIdx], isCloud),
+          ]),
+        restoreBoard,
+      );
       notifyPeers();
     } catch (err) {
-      setTiers(prevTiers);
       showToast(getErrorMessage(err, 'Failed to reorder tiers.'), 'err');
     }
   };
 
   const handleAutoArrangeByScore = async () => {
     if (!activeList) return;
-    const prevTiers = tiers;
-    const prevItems = items;
-
     const {
       tiers: nextTiers,
       changed: tiersToSave,
@@ -874,7 +911,7 @@ export function App() {
 
     let itemsToSave = rearranged;
     if (isCloud) {
-      const prevById = new Map(prevItems.map((i) => [i.id, i]));
+      const prevById = new Map(items.map((i) => [i.id, i]));
       itemsToSave = rearranged.filter((n) => {
         const p = prevById.get(n.id);
         return !p || p.tier_id !== n.tier_id || p.position !== n.position;
@@ -883,12 +920,14 @@ export function App() {
 
     try {
       // Persist restored tiers first so new tier_ids exist before tier_items reference them.
-      if (tiersToSave.length > 0) {
-        await upsertTiers(tiersToSave, isCloud);
-      }
-      if (itemsToSave.length > 0) {
-        await saveItemsOrder(itemsToSave, isCloud);
-      }
+      await runSave(async () => {
+        if (tiersToSave.length > 0) {
+          await upsertTiers(tiersToSave, isCloud);
+        }
+        if (itemsToSave.length > 0) {
+          await saveItemsOrder(itemsToSave, isCloud);
+        }
+      }, restoreBoard);
       if (tiersToSave.length > 0 || itemsToSave.length > 0) {
         notifyPeers();
       }
@@ -898,8 +937,6 @@ export function App() {
           : 'Re-arranged anime by AniList profile scores!',
       );
     } catch (err) {
-      setTiers(prevTiers);
-      setItems(prevItems);
       showToast(getErrorMessage(err, 'Could not re-arrange by score.'), 'err');
     }
   };
@@ -909,10 +946,8 @@ export function App() {
     anime: { anilist_id: number; title: string; cover_url: string | null; episodes?: number },
   ): Promise<string[]> => {
     const listsAreCloud = Boolean(isSupabaseConfigured && profile);
-    const { addedItems, alreadyPresentIds, failedListIds } = await addAnimeToListsUnranked(
-      listIds,
-      anime,
-      listsAreCloud,
+    const { addedItems, alreadyPresentIds, failedListIds } = await runSave(() =>
+      addAnimeToListsUnranked(listIds, anime, listsAreCloud),
     );
 
     // Keep currently loaded activeList items in sync if it was one of the targets
@@ -961,7 +996,7 @@ export function App() {
       return;
     }
     try {
-      const saved = await addSingleAnimeItem(activeList.id, anime, items, isCloud);
+      const saved = await runSave(() => addSingleAnimeItem(activeList.id, anime, items, isCloud));
       setItems((prev) => (prev.some((i) => i.id === saved.id) ? prev : [...prev, saved]));
       notifyPeers();
       playImportSuccess();
@@ -977,18 +1012,15 @@ export function App() {
     if (activeList.mode === 'anilist_score') {
       const { tiers: nextTiers, changed } = reconcileDefaultScoreTiers(activeList.id, tiers);
       if (changed.length > 0) {
-        await upsertTiers(changed, isCloud);
+        await runSave(() => upsertTiers(changed, isCloud));
         setTiers(nextTiers);
       }
       targetTiers = nextTiers;
     }
 
-    const saved = await importAnimeEntries(
-      activeList.id,
-      entries,
-      targetTiers,
-      activeList.mode,
-      isCloud,
+    const saved = await runSave(
+      () => importAnimeEntries(activeList.id, entries, targetTiers, activeList.mode, isCloud),
+      restoreBoard,
     );
     setItems(saved);
     notifyPeers();
@@ -1013,7 +1045,7 @@ export function App() {
       handleTitleChange(cleanTitle);
     }
     try {
-      await updateListMeta(activeList.id, { title: cleanTitle }, isCloud);
+      await runSave(() => updateListMeta(activeList.id, { title: cleanTitle }, isCloud));
       notifyPeers();
     } catch (err) {
       showToast(getErrorMessage(err, 'Failed to save list title.'), 'err');
@@ -1409,6 +1441,7 @@ export function App() {
                 tiers={tiers}
                 items={items}
                 onItemsChange={handleItemsChange}
+                onHoldUpdates={holdUpdates}
                 onDeleteItem={handleDeleteItem}
                 onAddTier={handleAddTier}
                 onUpdateTier={handleUpdateTier}
@@ -1426,7 +1459,7 @@ export function App() {
                 readOnly={readOnly}
               />
             </m.div>
-          ) : listLoadError ? (
+          ) : (listLoadError ?? myListsError) ? (
             <m.div
               key="tab-unavailable"
               initial={{ opacity: 0, y: 12 }}
@@ -1439,17 +1472,14 @@ export function App() {
                 style={{ fontFamily: 'var(--font-display)' }}
                 className="text-xl font-black uppercase text-slate-100"
               >
-                List unavailable
+                {listLoadError ? 'List unavailable' : 'Lists unavailable'}
               </h2>
-              <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError}</p>
+              <p className="mt-1 max-w-md text-sm text-slate-400">{listLoadError ?? myListsError}</p>
               <div className="mt-5 flex flex-wrap justify-center gap-2">
-                {parseHashRoute().listId && (
+                {(myListsError || parseHashRoute().listId) && (
                   <button
                     type="button"
-                    onClick={() => {
-                      const route = parseHashRoute();
-                      if (route.listId) void openList(route.listId, route.shareCode);
-                    }}
+                    onClick={() => setLoadAttempt((n) => n + 1)}
                     className="rounded-xl border border-white/15 bg-white/[0.06] px-5 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-white/30 hover:bg-white/[0.12]"
                   >
                     Try again

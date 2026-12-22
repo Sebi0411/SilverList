@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AniListAnimeEntry,
   Collaborator,
@@ -6,7 +7,12 @@ import type {
   TierList,
   TierRow,
 } from '../types';
-import { getSupabase, isSupabaseConfigured, setShareCodeHeader } from './supabase';
+import {
+  getFunctionErrorMessage,
+  getSupabase,
+  isSupabaseConfigured,
+  setShareCodeHeader,
+} from './supabase';
 import {
   createDefaultManualTiers,
   createDefaultScoreTiers,
@@ -156,10 +162,7 @@ export async function fetchMyLists(userId: string | null): Promise<TierList[]> {
     supabase.from('list_collaborators').select('list_id').eq('user_id', userId),
   ]);
 
-  if (ownedRes.error) {
-    console.error('Error loading lists:', ownedRes.error);
-    return [];
-  }
+  if (ownedRes.error) throw ownedRes.error;
 
   const owned = (ownedRes.data ?? []) as TierList[];
   if (collabRes.error || !collabRes.data || collabRes.data.length === 0) {
@@ -189,6 +192,29 @@ export async function fetchMyLists(userId: string | null): Promise<TierList[]> {
   );
 }
 
+/**
+ * Loads every card in a list, sorted by position. Supabase caps each response (1,000 rows by
+ * default), so keep asking for the rows after the last id until the reported count is reached.
+ */
+export async function fetchAllItems(supabase: SupabaseClient, listId: string): Promise<TierItem[]> {
+  const all: TierItem[] = [];
+  let afterId = '00000000-0000-0000-0000-000000000000';
+  for (;;) {
+    const { data, error, count } = await supabase
+      .from('tier_items')
+      .select('*', { count: 'exact' })
+      .eq('list_id', listId)
+      .gt('id', afterId)
+      .order('id', { ascending: true });
+    if (error) throw error;
+    const page = (data ?? []) as TierItem[];
+    all.push(...page);
+    if (page.length === 0 || page.length >= (count ?? 0)) break;
+    afterId = page[page.length - 1].id;
+  }
+  return all.sort((a, b) => a.position - b.position);
+}
+
 export async function fetchFullList(
   listId: string,
   shareCode?: string | null,
@@ -197,14 +223,10 @@ export async function fetchFullList(
   if (isSupabaseConfigured) {
     const supabase = shareCode ? setShareCodeHeader(shareCode) : getSupabase();
     if (supabase) {
-      const [listRes, tiersRes, itemsRes, canEditRes] = await Promise.all([
+      const [listRes, tiersRes, items, canEditRes] = await Promise.all([
         supabase.from('tier_lists').select('*').eq('id', listId).maybeSingle(),
         supabase.from('tiers').select('*').eq('list_id', listId).order('position', { ascending: true }),
-        supabase
-          .from('tier_items')
-          .select('*')
-          .eq('list_id', listId)
-          .order('position', { ascending: true }),
+        fetchAllItems(supabase, listId),
         supabase.rpc('can_edit_list', { target_list_id: listId }),
       ]);
 
@@ -214,7 +236,6 @@ export async function fetchFullList(
 
       if (listRes.data) {
         if (tiersRes.error) throw tiersRes.error;
-        if (itemsRes.error) throw itemsRes.error;
 
         const list = listRes.data as TierList;
         const canEdit = canEditRes.error
@@ -223,7 +244,7 @@ export async function fetchFullList(
         return {
           list,
           tiers: (tiersRes.data ?? []) as TierRow[],
-          items: (itemsRes.data ?? []) as TierItem[],
+          items,
           isCloud: true,
           canEdit,
         };
@@ -350,7 +371,6 @@ export async function duplicateTierList(
 
     try {
       let savedTiers: TierRow[] = [];
-      let savedItems: TierItem[] = [];
       if (tiersToInsert.length > 0) {
         const { data, error } = await supabase
           .from('tiers')
@@ -361,15 +381,10 @@ export async function duplicateTierList(
         savedTiers = (data ?? []) as TierRow[];
       }
       if (itemsToInsert.length > 0) {
-        const { data, error } = await supabase
-          .from('tier_items')
-          .insert(itemsToInsert)
-          .select('*')
-          .order('position', { ascending: true });
+        const { error } = await supabase.from('tier_items').insert(itemsToInsert);
         if (error) throw error;
-        savedItems = (data ?? []) as TierItem[];
       }
-      return { list, tiers: savedTiers, items: savedItems, isCloud: true, canEdit: true };
+      return { list, tiers: savedTiers, items: itemsToInsert, isCloud: true, canEdit: true };
     } catch (err) {
       await supabase.from('tier_lists').delete().eq('id', list.id);
       throw err;
@@ -620,6 +635,25 @@ export async function saveItemsOrder(items: TierItem[], isCloud: boolean): Promi
   writeLocal(LOCAL_ITEMS_KEY, [...others, ...items]);
 }
 
+/**
+ * Taking a card out of a tier renumbers the cards behind it, and each save carries the card's tier.
+ * Drops the cards that were only renumbered here but that someone else has moved or removed since
+ * `before` was loaded, so saving doesn't put them back.
+ */
+export async function skipCardsMovedByOthers(
+  supabase: SupabaseClient,
+  before: TierItem[],
+  toSave: TierItem[],
+): Promise<TierItem[]> {
+  if (toSave.length === 0) return toSave;
+  const now = await fetchAllItems(supabase, toSave[0].list_id);
+  const tierBefore = new Map(before.map((i) => [i.id, i.tier_id]));
+  const tierNow = new Map(now.map((i) => [i.id, i.tier_id]));
+  return toSave.filter(
+    (i) => i.tier_id !== tierBefore.get(i.id) || i.tier_id === tierNow.get(i.id),
+  );
+}
+
 export async function removeItem(itemId: string, isCloud: boolean): Promise<void> {
   if (isCloud && isSupabaseConfigured) {
     const supabase = getSupabase()!;
@@ -664,20 +698,7 @@ export async function addAnimeToListsUnranked(
     await Promise.all(
       uniqueIds.map(async (listId) => {
         try {
-          const { data: existingRows, error: fetchErr } = await supabase
-            .from('tier_items')
-            .select('id, anilist_id, tier_id')
-            .eq('list_id', listId);
-          if (fetchErr) {
-            failedListIds.push(listId);
-            return;
-          }
-
-          const rows = (existingRows ?? []) as Array<{
-            id: string;
-            anilist_id: number;
-            tier_id: string | null;
-          }>;
+          const rows = await fetchAllItems(supabase, listId);
 
           if (rows.some((r) => r.anilist_id === anime.anilist_id)) {
             alreadyPresentIds.push(listId);
@@ -833,14 +854,8 @@ export async function importAnimeEntries(
     const supabase = getSupabase()!;
 
     // Load existing items first so we preserve manual tier placements and return the FULL merged list
-    const { data: existingRows, error: existingErr } = await supabase
-      .from('tier_items')
-      .select('*')
-      .eq('list_id', listId);
-    if (existingErr) throw existingErr;
-
     const existingByAniList = new Map<number, TierItem>(
-      ((existingRows ?? []) as TierItem[]).map((i) => [i.anilist_id, i]),
+      (await fetchAllItems(supabase, listId)).map((i) => [i.anilist_id, i]),
     );
 
     const existingPayload: Array<Record<string, unknown>> = [];
@@ -890,14 +905,7 @@ export async function importAnimeEntries(
       if (insertErr) throw insertErr;
     }
 
-    const { data: allRows, error: allErr } = await supabase
-      .from('tier_items')
-      .select('*')
-      .eq('list_id', listId)
-      .order('position', { ascending: true });
-    if (allErr) throw allErr;
-
-    return (allRows ?? []) as TierItem[];
+    return fetchAllItems(supabase, listId);
   }
 
   const all = readLocal<TierItem[]>(LOCAL_ITEMS_KEY, []);
@@ -951,16 +959,7 @@ export async function fetchAniListAnimeList(options: {
       },
     });
     if (error || data?.error) {
-      let message = data?.error ?? error?.message ?? 'Failed to fetch your AniList.';
-      if (!data?.error && error && 'context' in error && error.context instanceof Response) {
-        try {
-          const errBody = await error.context.json();
-          if (errBody?.error) message = String(errBody.error);
-        } catch {
-          // ignore parse failure
-        }
-      }
-      throw new Error(message);
+      throw new Error(await getFunctionErrorMessage(data, error, 'Failed to fetch your AniList.'));
     }
     return (data?.items ?? []) as AniListAnimeEntry[];
   }

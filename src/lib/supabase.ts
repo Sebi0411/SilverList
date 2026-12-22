@@ -62,6 +62,25 @@ export function setShareCodeHeader(shareCode: string | null): SupabaseClient | n
   return getSupabase();
 }
 
+/** Edge Function failures hide the server's own message in `error.context`; dig it out for the user. */
+export async function getFunctionErrorMessage(
+  data: { error?: string } | null,
+  error: unknown,
+  fallback: string,
+): Promise<string> {
+  if (data?.error) return data.error;
+  if (!(error instanceof Error)) return fallback;
+  if ('context' in error && error.context instanceof Response) {
+    try {
+      const body = await error.context.json();
+      if (body?.error) return String(body.error);
+    } catch {
+      // ignore parse failure
+    }
+  }
+  return error.message;
+}
+
 export function getActiveShareCode(): string | null {
   return activeShareCode;
 }

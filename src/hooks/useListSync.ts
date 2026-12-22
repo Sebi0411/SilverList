@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RealtimeChannel } from '@supabase/supabase-js';
 import type { PresenceMember, TierItem, TierList, TierRow, UserProfile } from '../types';
 import { getSupabase } from '../lib/supabase';
 import { generateLocalId } from '../lib/sampleData';
+import { fetchAllItems } from '../lib/storage';
+import { createSyncGate } from '../lib/syncGate';
 
 const PRESENCE_COLORS = ['#6366f1', '#ec4899', '#14b8a6', '#f59e0b', '#8b5cf6', '#06b6d4'];
 const EMPTY_MEMBERS: PresenceMember[] = [];
@@ -11,6 +13,7 @@ interface UseListSyncOptions {
   isCloud: boolean;
   activeListId: string | null;
   profile: UserProfile | null;
+  /** The three callbacks must be stable: a new one would reset the sync gate. */
   onRemoteListPatch: (listId: string, patch: Pick<TierList, 'title' | 'is_public'>) => void;
   onRemoteTiers: (tiers: TierRow[]) => void;
   onRemoteItems: (items: TierItem[]) => void;
@@ -33,10 +36,31 @@ export function useListSync({
   const channelRef = useRef<RealtimeChannel | null>(null);
   const guestColorRef = useRef<string | null>(null);
 
-  const callbacksRef = useRef({ onRemoteListPatch, onRemoteTiers, onRemoteItems });
+  const gate = useMemo(
+    () =>
+      createSyncGate(async () => {
+        const supabase = isCloud && activeListId ? getSupabase() : null;
+        if (!supabase || !activeListId) return null;
+        const [listRes, tiersRes, items] = await Promise.all([
+          supabase.from('tier_lists').select('title, is_public').eq('id', activeListId).maybeSingle(),
+          supabase.from('tiers').select('*').eq('list_id', activeListId).order('position', { ascending: true }),
+          fetchAllItems(supabase, activeListId),
+        ]);
+        if (listRes.error || tiersRes.error) return null;
+        return () => {
+          if (listRes.data) {
+            onRemoteListPatch(activeListId, listRes.data as Pick<TierList, 'title' | 'is_public'>);
+          }
+          onRemoteTiers(tiersRes.data as TierRow[]);
+          onRemoteItems(items);
+        };
+      }),
+    [isCloud, activeListId, onRemoteListPatch, onRemoteTiers, onRemoteItems],
+  );
   useEffect(() => {
-    callbacksRef.current = { onRemoteListPatch, onRemoteTiers, onRemoteItems };
-  }, [onRemoteListPatch, onRemoteTiers, onRemoteItems]);
+    gate.start();
+    return gate.stop;
+  }, [gate]);
 
   const presenceUserId = profile?.id ?? null;
   const presenceDisplayName = profile?.display_name ?? profile?.anilist_username ?? 'Guest';
@@ -64,28 +88,18 @@ export function useListSync({
     // refetches with its own REST client, which does carry the share code. Broadcast doesn't
     // echo to the sender, so no self-echo guard is needed.
     channelRef.current = channel;
+    let wasSubscribed = false;
     channel
-      .on('broadcast', { event: 'changed' }, async () => {
-        const [listRes, tiersRes, itemsRes] = await Promise.all([
-          supabase.from('tier_lists').select('title, is_public').eq('id', activeListId).maybeSingle(),
-          supabase.from('tiers').select('*').eq('list_id', activeListId).order('position', { ascending: true }),
-          supabase.from('tier_items').select('*').eq('list_id', activeListId).order('position', { ascending: true }),
-        ]);
-        if (listRes.data) {
-          callbacksRef.current.onRemoteListPatch(
-            activeListId,
-            listRes.data as Pick<TierList, 'title' | 'is_public'>,
-          );
-        }
-        if (tiersRes.data) callbacksRef.current.onRemoteTiers(tiersRes.data as TierRow[]);
-        if (itemsRes.data) callbacksRef.current.onRemoteItems(itemsRes.data as TierItem[]);
-      })
+      .on('broadcast', { event: 'changed' }, () => void gate.reload())
       .on('presence', { event: 'sync' }, () => {
         const state = channel.presenceState<PresenceMember>();
         setPresenceMembers(Object.values(state).flat());
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
+          // Subscribed again after a dropped connection: peers' changes in between were missed.
+          if (wasSubscribed) void gate.reload();
+          wasSubscribed = true;
           await channel.track({
             clientId: clientIdRef.current,
             name: presenceDisplayName,
@@ -100,7 +114,7 @@ export function useListSync({
       if (channelRef.current === channel) channelRef.current = null;
       void supabase.removeChannel(channel);
     };
-  }, [isCloud, activeListId, presenceUserId, presenceDisplayName, presenceAvatarUrl]);
+  }, [gate, isCloud, activeListId, presenceUserId, presenceDisplayName, presenceAvatarUrl]);
 
   const notifyPeers = useCallback(() => {
     void channelRef.current?.send({ type: 'broadcast', event: 'changed', payload: {} });
@@ -109,5 +123,8 @@ export function useListSync({
   return {
     presenceMembers: isCloud && activeListId ? presenceMembers : EMPTY_MEMBERS,
     notifyPeers,
+    holdUpdates: gate.hold,
+    runSave: gate.runSave,
+    isStale: gate.isStale,
   };
 }

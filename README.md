@@ -30,9 +30,11 @@ npm run dev
 
 ## Free-Tier Setup Guide
 
-### 1. Create a Supabase Project & Run the Schema
+### 1. Create a Supabase Project & Run the Migrations
 1. Create a free project at [supabase.com](https://supabase.com).
-2. Open **SQL Editor** and run [`supabase/migrations/0001_init.sql`](supabase/migrations/0001_init.sql).
+2. Open **SQL Editor** and run **every** file in [`supabase/migrations/`](supabase/migrations) in number order, starting with `0001_init.sql`. The app needs all of them: later files add share links, saving of card moves, and security fixes.
+   - Updating an existing project? Run only the files you haven't run yet, in the same order.
+   - To check the result, run [`supabase/tests/rls_smoke.sql`](supabase/tests/rls_smoke.sql). It undoes its own changes, and a problem shows up as an error starting with `FAIL`.
 3. Copy your credentials into `.env`:
    - `VITE_SUPABASE_URL` → **Project Settings → Data API** (Project URL)
    - `VITE_SUPABASE_ANON_KEY` → **Project Settings → API Keys** (Publishable / anon key)

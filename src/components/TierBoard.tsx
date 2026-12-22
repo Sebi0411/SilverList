@@ -90,6 +90,8 @@ interface TierBoardProps {
   tiers: TierRow[];
   items: TierItem[];
   onItemsChange: (nextItems: TierItem[]) => void;
+  /** Pauses updates from other people until the returned function is called. */
+  onHoldUpdates: () => () => void;
   onDeleteItem: (itemId: string) => void;
   onAddTier: () => void;
   onUpdateTier: (tier: TierRow) => void;
@@ -422,6 +424,7 @@ export function TierBoard({
   tiers,
   items,
   onItemsChange,
+  onHoldUpdates,
   onDeleteItem,
   onAddTier,
   onUpdateTier,
@@ -525,6 +528,9 @@ export function TierBoard({
       clearDragTimers();
     };
   }, [clearDragTimers]);
+
+  // A drag works on a copy of the list, so a friend's change must not land until it ends.
+  useEffect(() => (activeId ? onHoldUpdates() : undefined), [activeId, onHoldUpdates]);
 
   const effectiveItems = dragItems ?? items;
   const tierIdSet = useMemo(() => new Set(tiers.map((t) => t.id)), [tiers]);
