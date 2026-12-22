@@ -43,6 +43,7 @@ import {
   type WheelSoundStyle,
 } from '../lib/wheelSound';
 import { HoloCard } from './HoloCard';
+import { CoverImage } from './CoverImage';
 import { CardInspectModal } from './CardInspectModal';
 import { AniListSearchInput } from './AniListSearchInput';
 import { emitCanvasBurst } from '../lib/canvasFx';
@@ -1216,7 +1217,13 @@ export function WheelPage({
                         className="shrink-0 overflow-hidden rounded ring-1 ring-white/10 transition hover:ring-white/40 disabled:cursor-default"
                         title={entry.anilist_id ? `Inspect ${entry.label}` : undefined}
                       >
-                        <img src={entry.cover_url} alt="" className="h-7 w-5 object-cover" />
+                        <CoverImage
+                          src={entry.cover_url}
+                          small
+                          alt=""
+                          className="h-7 w-5 object-cover"
+                          fallback={<div className="h-7 w-5 bg-slate-800" />}
+                        />
                       </button>
                     )}
                     <span className="min-w-0 flex-1 truncate text-xs font-medium text-slate-100">
@@ -1447,7 +1454,7 @@ export function WheelPage({
             <div
               className="pointer-events-none absolute -top-2.5 left-1/2 z-30 -translate-x-1/2 origin-top transition-transform duration-75"
               style={{
-                transform: `translateX(-50%) rotate(${pointerTick ? '-22deg' : '0deg'})`,
+                transform: `rotate(${pointerTick ? '-22deg' : '0deg'})`,
               }}
             >
               <svg width="38" height="46" viewBox="0 0 38 46" fill="none">
@@ -1826,22 +1833,22 @@ export function WheelPage({
                               : `Click or drag onto The Wheel™ to add "${anime.title}"`
                           }
                         >
-                          {anime.cover_url ? (
-                            <img
-                              src={anime.cover_url}
-                              alt={anime.title}
-                              draggable={false}
-                              loading="lazy"
-                              decoding="async"
-                              className={`h-full w-full object-cover select-none transition ${
-                                active ? 'brightness-90' : ''
-                              }`}
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
-                              {anime.title}
-                            </div>
-                          )}
+                          <CoverImage
+                            src={anime.cover_url}
+                            small
+                            alt={anime.title}
+                            draggable={false}
+                            loading="lazy"
+                            decoding="async"
+                            className={`h-full w-full object-cover select-none transition ${
+                              active ? 'brightness-90' : ''
+                            }`}
+                            fallback={
+                              <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
+                                {anime.title}
+                              </div>
+                            }
+                          />
 
                           {active && (
                             <div
@@ -1956,22 +1963,22 @@ export function WheelPage({
                               : `Click or drag onto The Wheel™ to add "${anime.title}"`
                           }
                         >
-                          {anime.cover_url ? (
-                            <img
-                              src={anime.cover_url}
-                              alt={anime.title}
-                              draggable={false}
-                              loading="lazy"
-                              decoding="async"
-                              className={`h-full w-full object-cover select-none transition ${
-                                active ? 'brightness-90' : ''
-                              }`}
-                            />
-                          ) : (
-                            <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
-                              {anime.title}
-                            </div>
-                          )}
+                          <CoverImage
+                            src={anime.cover_url}
+                            small
+                            alt={anime.title}
+                            draggable={false}
+                            loading="lazy"
+                            decoding="async"
+                            className={`h-full w-full object-cover select-none transition ${
+                              active ? 'brightness-90' : ''
+                            }`}
+                            fallback={
+                              <div className="flex h-full w-full items-center justify-center bg-slate-800 p-1.5 text-center text-[11px] text-slate-300">
+                                {anime.title}
+                              </div>
+                            }
+                          />
 
                           {active && (
                             <div
@@ -2282,12 +2289,17 @@ export function WheelPage({
                         : `0 20px 44px -10px rgba(0,0,0,0.95), 0 0 36px -4px ${resultModal.entry.color}`,
                   }}
                 >
-                  <img
+                  <CoverImage
                     src={resultModal.entry.cover_url}
                     alt={resultModal.entry.label}
                     className={`h-full w-full object-cover ${
                       resultModal.kind === 'eliminated' ? 'grayscale-[45%]' : ''
                     }`}
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center bg-slate-800 p-3 text-center text-sm font-semibold text-slate-300">
+                        {resultModal.entry.label}
+                      </div>
+                    }
                   />
                 </div>
               </HoloCard>

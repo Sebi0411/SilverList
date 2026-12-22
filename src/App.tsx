@@ -1287,12 +1287,12 @@ export function App() {
             >
               {/* Gintama Episode-Title-Card List Header */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="inline-grid w-fit max-w-full items-center">
+                <div className="flex min-w-0 max-w-full items-center gap-1.5">
+                  <div className="inline-grid w-fit min-w-0 grid-cols-[minmax(0,1fr)] items-center">
                     <span
                       aria-hidden="true"
                       style={{ fontFamily: 'var(--font-display)' }}
-                      className="invisible col-start-1 row-start-1 whitespace-pre px-1 text-2xl font-black uppercase tracking-tight sm:text-3xl"
+                      className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre px-1 text-2xl font-black uppercase tracking-tight sm:text-3xl"
                     >
                       {activeList.title || 'Untitled Tier List'}
                     </span>
@@ -1304,10 +1304,10 @@ export function App() {
                       onBlur={handleTitleBlur}
                       disabled={readOnly}
                       style={{ fontFamily: 'var(--font-display)' }}
-                      className="col-start-1 row-start-1 w-full min-w-0 bg-transparent px-1 text-2xl font-black uppercase tracking-tight text-white outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-2 focus:ring-white/25 sm:text-3xl"
+                      className="col-start-1 row-start-1 w-full min-w-0 text-ellipsis bg-transparent px-1 text-2xl font-black uppercase tracking-tight text-white outline-none focus:rounded-lg focus:bg-[#0e121b] focus:ring-2 focus:ring-white/25 sm:text-3xl"
                     />
                   </div>
-                  <div className="relative" ref={listMenuRef}>
+                  <div className="relative shrink-0" ref={listMenuRef}>
                     <button
                       type="button"
                       onClick={() => {

@@ -41,6 +41,7 @@ src/
     AniListSearchInput.tsx              # Live AniList search box used by tier lists and The Wheel
     AuthModal.tsx                       # Google + AniList sign-in / link modal
     CardInspectModal.tsx                # Click-to-inspect modal with live AniList media details & quick-move
+    CoverImage.tsx                      # Cover image with a small size for cards and a fallback when it no longer loads
     CurtainCallModal.tsx                # "Shrine" three.js 3D showcase of the list (lazy-loaded, large chunk)
     EdoCanvas.tsx                       # Canvas particle layer: ambient petals + burst FX from canvasFx events
     Header.tsx                          # Brand + clickable Silver/Yato hanko seal, tabs, list switcher, auth

@@ -3,6 +3,7 @@ import { m } from 'framer-motion';
 import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { HoloCard } from './HoloCard';
+import { CoverImage } from './CoverImage';
 import { isDarkHexColor } from '../lib/colorUtils';
 import { dialogProps } from '../lib/dialogProps';
 import { emitCanvasBurst } from '../lib/canvasFx';
@@ -185,17 +186,16 @@ export function RouletteModal({
                   ['--drop-color' as string]: 'var(--sl-accent-soft)',
                 }}
               >
-                {current.cover_url ? (
-                  <img
-                    src={current.cover_url}
-                    alt={current.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm font-semibold text-slate-300">
-                    {current.title}
-                  </div>
-                )}
+                <CoverImage
+                  src={current.cover_url}
+                  alt={current.title}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <div className="flex h-full w-full items-center justify-center p-4 text-center text-sm font-semibold text-slate-300">
+                      {current.title}
+                    </div>
+                  }
+                />
 
                 {current.user_score > 0 && (
                   <div className="absolute top-2 left-2 flex items-center gap-1 rounded-md border border-amber-300/30 bg-[#080a10]/90 px-2 py-0.5 font-mono text-xs font-bold text-amber-300">

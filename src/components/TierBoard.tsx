@@ -53,6 +53,7 @@ import {
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
 import { HoloCard } from './HoloCard';
+import { CoverImage } from './CoverImage';
 import { TierColorPicker } from './TierColorPicker';
 import { isDarkHexColor } from '../lib/colorUtils';
 import { AniListSearchInput } from './AniListSearchInput';
@@ -164,20 +165,20 @@ const AnimeCard = memo(function AnimeCard({
       }
       title={`${item.title}${item.user_score > 0 ? ` • Score: ${item.user_score}/10` : ''} (Click to inspect)`}
     >
-      {item.cover_url ? (
-        <img
-          src={item.cover_url}
-          alt={item.title}
-          className="h-full w-full object-cover select-none"
-          draggable={false}
-          loading="lazy"
-          decoding="async"
-        />
-      ) : (
-        <div className="flex h-full w-full items-center justify-center bg-slate-800/90 p-1.5 text-center text-[11px] text-slate-300">
-          {item.title}
-        </div>
-      )}
+      <CoverImage
+        src={item.cover_url}
+        small
+        alt={item.title}
+        className="h-full w-full object-cover select-none"
+        draggable={false}
+        loading="lazy"
+        decoding="async"
+        fallback={
+          <div className="flex h-full w-full items-center justify-center bg-slate-800/90 p-1.5 text-center text-[11px] text-slate-300">
+            {item.title}
+          </div>
+        }
+      />
 
       {/* Score badge (toggleable in Display menu) */}
       {showScore && item.user_score > 0 && (

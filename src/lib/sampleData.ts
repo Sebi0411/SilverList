@@ -84,7 +84,7 @@ export const SAMPLE_ANIME_ENTRIES: AniListAnimeEntry[] = [
   {
     anilist_id: 21519,
     title: 'Your Name.',
-    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21519-fPhvy69vnQwS.png',
+    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx21519-SUo3ZQuCbYhJ.png',
     user_score: 8,
     watch_status: 'completed',
     episodes_watched: 1,
@@ -129,7 +129,7 @@ export const SAMPLE_ANIME_ENTRIES: AniListAnimeEntry[] = [
   {
     anilist_id: 140960,
     title: 'SPY x FAMILY',
-    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-vN39AmOWrWP5.jpg',
+    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx140960-Kb6R5nYQfjmP.jpg',
     user_score: 7,
     watch_status: 'completed',
     episodes_watched: 12,
@@ -138,7 +138,7 @@ export const SAMPLE_ANIME_ENTRIES: AniListAnimeEntry[] = [
   {
     anilist_id: 127230,
     title: 'Chainsaw Man',
-    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx127230-FlochcFapyoF.png',
+    cover_url: 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/bx127230-DdP4vAdssLoz.png',
     user_score: 0,
     watch_status: 'planning',
     episodes_watched: 0,

@@ -145,6 +145,11 @@ export function saveStoredStatusBadge(enabled: boolean): void {
   }
 }
 
+/** AniList's 230px cover instead of the 460px one: about a third of the download. */
+export function cardCoverUrl(url: string): string {
+  return url.replace('/anilistcdn/media/anime/cover/large/', '/anilistcdn/media/anime/cover/medium/');
+}
+
 const KANJI_BY_LETTER: Record<string, string> = {
   S: '極',
   'S+': '神',

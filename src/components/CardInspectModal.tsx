@@ -16,6 +16,7 @@ import {
 import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { HoloCard } from './HoloCard';
+import { CoverImage } from './CoverImage';
 import { isDarkHexColor } from '../lib/colorUtils';
 import { dialogProps } from '../lib/dialogProps';
 
@@ -187,13 +188,16 @@ export function CardInspectModal({
                     : '0 20px 44px -10px rgba(0,0,0,0.95)',
                 }}
               >
-                {posterUrl ? (
-                  <img src={posterUrl} alt={item.title} className="h-full w-full object-cover" />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-slate-300">
-                    {item.title}
-                  </div>
-                )}
+                <CoverImage
+                  src={posterUrl}
+                  alt={item.title}
+                  className="h-full w-full object-cover"
+                  fallback={
+                    <div className="flex h-full w-full items-center justify-center p-3 text-center text-xs text-slate-300">
+                      {item.title}
+                    </div>
+                  }
+                />
               </div>
             </HoloCard>
 
