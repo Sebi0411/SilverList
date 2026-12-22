@@ -5,6 +5,7 @@ import type { AniListAnimeEntry, ListMode, UserProfile } from '../types';
 import { SAMPLE_ANIME_ENTRIES } from '../lib/sampleData';
 import { fetchAniListAnimeList } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { dialogProps } from '../lib/dialogProps';
 
 interface ImportModalProps {
   isOpen: boolean;
@@ -125,6 +126,7 @@ export function ImportModal({
         transition={{ type: 'spring', stiffness: 420, damping: 30 }}
         className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6"
         onClick={(e) => e.stopPropagation()}
+        {...dialogProps('Import from AniList')}
       >
         <button
           type="button"

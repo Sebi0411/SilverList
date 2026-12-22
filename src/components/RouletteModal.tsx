@@ -4,6 +4,7 @@ import { X, Dices, Star, ExternalLink } from 'lucide-react';
 import type { TierItem, TierRow } from '../types';
 import { HoloCard } from './HoloCard';
 import { isDarkHexColor } from '../lib/colorUtils';
+import { dialogProps } from '../lib/dialogProps';
 import { emitCanvasBurst } from '../lib/canvasFx';
 import {
   getSelectedWheelSoundStyle,
@@ -128,6 +129,7 @@ export function RouletteModal({
         transition={{ type: 'spring', stiffness: 420, damping: 28 }}
         className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6"
         onClick={(e) => e.stopPropagation()}
+        {...dialogProps('Odd Jobs Roulette')}
       >
         <button
           onClick={onClose}

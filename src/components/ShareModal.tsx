@@ -24,6 +24,7 @@ import {
   updateListMeta,
 } from '../lib/storage';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { dialogProps } from '../lib/dialogProps';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -240,6 +241,7 @@ export function ShareModal({
         transition={{ type: 'spring', stiffness: 420, damping: 30 }}
         className="manga-panel silver-top-hairline relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl p-6"
         onClick={(e) => e.stopPropagation()}
+        {...dialogProps('Share list')}
       >
         <button
           type="button"

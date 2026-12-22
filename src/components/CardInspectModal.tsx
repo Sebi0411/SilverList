@@ -17,6 +17,7 @@ import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { HoloCard } from './HoloCard';
 import { isDarkHexColor } from '../lib/colorUtils';
+import { dialogProps } from '../lib/dialogProps';
 
 interface CardInspectModalProps {
   item: TierItem | null;
@@ -138,6 +139,7 @@ export function CardInspectModal({
         transition={{ type: 'spring', stiffness: 420, damping: 28 }}
         className="manga-panel silver-top-hairline relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl"
         onClick={(e) => e.stopPropagation()}
+        {...dialogProps(item.title)}
       >
         {/* Cinematic faded banner header (when available from AniList) */}
         <div className="relative h-28 w-full overflow-hidden bg-[#0e131e] sm:h-36">

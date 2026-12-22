@@ -46,6 +46,7 @@ import { HoloCard } from './HoloCard';
 import { CardInspectModal } from './CardInspectModal';
 import { AniListSearchInput } from './AniListSearchInput';
 import { emitCanvasBurst } from '../lib/canvasFx';
+import { dialogProps } from '../lib/dialogProps';
 
 const WHEEL_ENTRIES_KEY = 'silverlist_wheel_entries_v1';
 const WHEEL_HISTORY_KEY = 'silverlist_wheel_history_v1';
@@ -257,7 +258,6 @@ export function WheelPage({
   );
 
   useEffect(() => subscribeSoundMuted(setMuted), []);
-  const [rotation, setRotation] = useState(0);
   const [isSpinning, setIsSpinning] = useState(false);
   const [spinTension, setSpinTension] = useState(false);
   const [lanternStep, setLanternStep] = useState(0);
@@ -298,6 +298,7 @@ export function WheelPage({
   const draggingAnimeRef = useRef<AniListAnimeEntry | null>(null);
   const wheelDropCounterRef = useRef(0);
   const rotationRef = useRef(0);
+  const wheelGroupRef = useRef<SVGGElement | null>(null);
   const animFrameRef = useRef<number | null>(null);
   const pointerTimerRef = useRef<number | null>(null);
   const mutedRef = useRef(muted);
@@ -503,7 +504,8 @@ export function WheelPage({
       const eased = 1 - Math.pow(1 - t, 4.4);
       const currentRot = startRot + (finalRot - startRot) * eased;
       rotationRef.current = currentRot;
-      setRotation(currentRot);
+      // Set directly on the element: React state here would redraw the whole page every frame.
+      if (wheelGroupRef.current) wheelGroupRef.current.style.transform = `rotate(${currentRot}deg)`;
 
       if (t > 0.62 && t < 1) {
         setSpinTension(true);
@@ -565,10 +567,15 @@ export function WheelPage({
     animFrameRef.current = requestAnimationFrame(step);
   }, [isSpinning, segments, entries, findSegmentAtRotation, spinMode]);
 
-  // Press Space to spin when not typing in an input/textarea
+  // Escape closes pop-ups; Space spins when not typing in an input/textarea
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || importOpen || resultModal) return;
+      if (e.key === 'Escape') {
+        setImportOpen(false);
+        setResultModal(null);
+      }
+      // defaultPrevented: Space on a pool card already added it to the wheel.
+      if (e.code !== 'Space' || e.defaultPrevented || importOpen || resultModal || inspectedCard) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
       e.preventDefault();
@@ -576,7 +583,21 @@ export function WheelPage({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSpin, importOpen, resultModal]);
+  }, [handleSpin, importOpen, resultModal, inspectedCard]);
+
+  const addEntries = (added: Pick<WheelEntry, 'label' | 'anilist_id' | 'cover_url'>[]) =>
+    setEntries((prev) => {
+      const colors = pickNextSliceColors(prev, added.length, eliminatedEntries);
+      return [
+        ...prev,
+        ...added.map((entry, i) => ({ ...entry, id: generateLocalId(), color: colors[i], weight: 1 })),
+      ];
+    });
+
+  const addAnime = (added: Pick<AniListAnimeEntry, 'title' | 'anilist_id' | 'cover_url'>[]) =>
+    addEntries(
+      added.map(({ title, anilist_id, cover_url }) => ({ label: title, anilist_id, cover_url })),
+    );
 
   const handleAddCustomText = (rawText: string) => {
     const text = rawText.trim();
@@ -588,18 +609,7 @@ export function WheelPage({
       .map((l) => l.trim())
       .filter(Boolean);
 
-    setEntries((prev) => {
-      const colors = pickNextSliceColors(prev, lines.length, eliminatedEntries);
-      return [
-        ...prev,
-        ...lines.map((line, i) => ({
-          id: generateLocalId(),
-          label: line.slice(0, 120),
-          color: colors[i],
-          weight: 1,
-        })),
-      ];
-    });
+    addEntries(lines.map((line) => ({ label: line.slice(0, 120) })));
     playWheelEntryToggle(true);
     setNewEntryText('');
   };
@@ -627,20 +637,7 @@ export function WheelPage({
 
     if (!isAnimeOnWheel(poolEntry)) {
       playWheelEntryToggle(true);
-      setEntries((prev) => {
-        const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
-        return [
-          ...prev,
-          {
-            id: generateLocalId(),
-            label: anime.title,
-            color,
-            weight: 1,
-            anilist_id: anime.anilist_id,
-            cover_url: anime.cover_url,
-          },
-        ];
-      });
+      addAnime([anime]);
       onShowToast(`Added "${anime.title}" to The Wheel`);
     } else {
       onShowToast(`"${anime.title}" is already on The Wheel`);
@@ -656,18 +653,7 @@ export function WheelPage({
       setBulkMode(false);
       return;
     }
-    setEntries((prev) => {
-      const colors = pickNextSliceColors(prev, lines.length, eliminatedEntries);
-      return [
-        ...prev,
-        ...lines.map((line, i) => ({
-          id: generateLocalId(),
-          label: line.slice(0, 120),
-          color: colors[i],
-          weight: 1,
-        })),
-      ];
-    });
+    addEntries(lines.map((line) => ({ label: line.slice(0, 120) })));
     setBulkText('');
     setBulkMode(false);
     playWheelEntryToggle(true);
@@ -774,20 +760,7 @@ export function WheelPage({
     }
     const shuffled = shuffleArray(available);
     const picked = shuffled.slice(0, count);
-    setEntries((prev) => {
-      const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
-      return [
-        ...prev,
-        ...picked.map((anime, i) => ({
-          id: generateLocalId(),
-          label: anime.title,
-          color: colors[i],
-          weight: 1,
-          anilist_id: anime.anilist_id,
-          cover_url: anime.cover_url,
-        })),
-      ];
-    });
+    addAnime(picked);
     playShuffleRiff();
     onShowToast(`Tossed ${picked.length} random AniList Picks onto The Wheel!`);
   };
@@ -799,20 +772,7 @@ export function WheelPage({
       return;
     }
     playWheelEntryToggle(true);
-    setEntries((prev) => {
-      const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
-      return [
-        ...prev,
-        {
-          id: generateLocalId(),
-          label: anime.title,
-          color,
-          weight: 1,
-          anilist_id: anime.anilist_id,
-          cover_url: anime.cover_url,
-        },
-      ];
-    });
+    addAnime([anime]);
     onShowToast(`Added "${anime.title}" to The Wheel`);
   };
 
@@ -902,20 +862,7 @@ export function WheelPage({
       );
     } else {
       playWheelEntryToggle(true);
-      setEntries((prev) => {
-        const [color] = pickNextSliceColors(prev, 1, eliminatedEntries);
-        return [
-          ...prev,
-          {
-            id: generateLocalId(),
-            label: anime.title,
-            color,
-            weight: 1,
-            anilist_id: anime.anilist_id,
-            cover_url: anime.cover_url,
-          },
-        ];
-      });
+      addAnime([anime]);
     }
   };
 
@@ -928,20 +875,7 @@ export function WheelPage({
     }
     const shuffled = shuffleArray(available);
     const picked = shuffled.slice(0, count);
-    setEntries((prev) => {
-      const colors = pickNextSliceColors(prev, picked.length, eliminatedEntries);
-      return [
-        ...prev,
-        ...picked.map((anime, i) => ({
-          id: generateLocalId(),
-          label: anime.title,
-          color: colors[i],
-          weight: 1,
-          anilist_id: anime.anilist_id,
-          cover_url: anime.cover_url,
-        })),
-      ];
-    });
+    addAnime(picked);
     playShuffleRiff();
     onShowToast(`Tossed ${picked.length} random Plan to Watch shows onto The Wheel!`);
   };
@@ -1588,12 +1522,7 @@ export function WheelPage({
               />
 
               {/* Rotating Wheel Group */}
-              <g
-                style={{
-                  transform: `rotate(${rotation}deg)`,
-                  transformOrigin: `${cx}px ${cy}px`,
-                }}
-              >
+              <g ref={wheelGroupRef} style={{ transformOrigin: `${cx}px ${cy}px` }}>
                 {segments.length === 0 ? (
                   <circle
                     cx={cx}
@@ -1871,12 +1800,13 @@ export function WheelPage({
                           aria-disabled={isSpinning}
                           onClick={() => handleToggleAnimeOnWheel(anime)}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               handleToggleAnimeOnWheel(anime);
                             }
                           }}
-                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none ${
+                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-white ${
                             active ? 'ring-2' : 'border-white/[0.14]'
                           } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
                           style={
@@ -2000,12 +1930,13 @@ export function WheelPage({
                           aria-disabled={isSpinning}
                           onClick={() => handleToggleAnimeOnWheel(anime)}
                           onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget) return;
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
                               handleToggleAnimeOnWheel(anime);
                             }
                           }}
-                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left focus:outline-none ${
+                          className={`group anime-card-frame relative aspect-[112/154] w-full cursor-pointer overflow-hidden rounded-xl border-2 bg-[#111520] text-left outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-white ${
                             active ? 'ring-2' : 'border-white/[0.14]'
                           } ${isSpinning ? 'pointer-events-none opacity-60' : ''}`}
                           style={
@@ -2171,10 +2102,12 @@ export function WheelPage({
           <div
             className="silver-top-hairline relative w-full max-w-md rounded-2xl border border-white/[0.12] bg-[#0b0e16] p-6 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
+            {...dialogProps('Import Plan to Watch')}
           >
             <button
               onClick={() => setImportOpen(false)}
               className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              aria-label="Close"
             >
               <X className="h-5 w-5" />
             </button>
@@ -2290,10 +2223,12 @@ export function WheelPage({
             transition={{ type: 'spring', stiffness: 420, damping: 26 }}
             className="manga-panel silver-top-hairline relative w-full max-w-md rounded-xl p-6 text-center"
             onClick={(e) => e.stopPropagation()}
+            {...dialogProps('Wheel result')}
           >
             <button
               onClick={() => setResultModal(null)}
               className="absolute top-4 right-4 rounded-lg p-1.5 text-slate-400 hover:bg-white/[0.08] hover:text-white"
+              aria-label="Close"
             >
               <X className="h-5 w-5" />
             </button>

@@ -26,14 +26,8 @@ Do these in order. Push the website first or last, but on the same day: the comm
 
 Numbers match the project review from 2026-12-22. We do three at a time, in order.
 
-### Should fix
-
-- [ ] 16. Let keyboard users open cards; mark pop-ups as dialogs
-- [ ] 17. Merge the seven copies of the "add to wheel" code
-
 ### Nice to have
 
-- [ ] 18. Stop redrawing the whole wheel page on every spin frame
 - [ ] 19. Share one kanji table; delete the unused `getActiveShareCode`
 - [ ] 20. Use large covers for private AniList imports (needs another function deploy)
 
@@ -54,3 +48,6 @@ Numbers match the project review from 2026-12-22. We do three at a time, in orde
 - [x] 13. Wheel links are shorter: about 18 anime fit in a Discord message, up from 10; the app says so when a link leaves out entries past 60 (goes live with the next push)
 - [x] 14. Lint and tests run before each deploy; a failure stops the deploy (starts with the next push)
 - [x] 15. Roulette no longer spins again when a friend edits the list (goes live with the next push)
+- [x] 16. Enter opens a card and Space moves it; pop-ups are marked as dialogs and take the keyboard focus (goes live with the next push)
+- [x] 17. One shared "add to wheel" function instead of seven copies (goes live with the next push)
+- [x] 18. The wheel page no longer redraws on every spin frame (goes live with the next push)

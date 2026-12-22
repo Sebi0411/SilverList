@@ -296,7 +296,12 @@ const SortableAnimeCard = memo(function SortableAnimeCard({
       style={style}
       {...attributes}
       {...listeners}
-      className={`relative focus:outline-none ${fillWidth ? 'w-full' : ''} ${
+      aria-disabled={false}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target === e.currentTarget && !isDragging) onInspect(item);
+        else listeners?.onKeyDown?.(e);
+      }}
+      className={`relative rounded-xl outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-white ${fillWidth ? 'w-full' : ''} ${
         isDragging ? 'rounded-xl outline-2 outline-dashed outline-white/25 -outline-offset-2' : ''
       } ${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'}`}
     >
@@ -606,7 +611,11 @@ export function TierBoard({
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 6 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      // Enter opens a card, so only Space picks it up.
+      keyboardCodes: { start: ['Space'], cancel: ['Escape'], end: ['Space', 'Enter', 'Tab'] },
+    }),
   );
 
   const findContainerIn = useCallback(

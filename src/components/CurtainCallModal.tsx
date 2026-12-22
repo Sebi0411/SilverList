@@ -22,6 +22,7 @@ import type { TierItem, TierRow } from '../types';
 import { fetchAniListMediaDetails, type AniListMediaDetails } from '../lib/storage';
 import { CurtainAmbientScore, playKabukiCurtainClack } from '../lib/curtainAudio';
 import { isSoundMuted } from '../lib/wheelSound';
+import { dialogProps } from '../lib/dialogProps';
 
 export interface CurtainCallModalProps {
   isOpen: boolean;
@@ -1597,7 +1598,10 @@ export default function CurtainCallModal({
   const curtainsParted = curtainPhase === 'open';
 
   return (
-    <div className="fixed inset-0 z-[80] overflow-hidden bg-[#04060b] text-slate-100 select-none">
+    <div
+      className="fixed inset-0 z-[80] overflow-hidden bg-[#04060b] text-slate-100 select-none"
+      {...dialogProps(`3D showcase of ${listTitle}`)}
+    >
       {/* Three.js Real-Time WebGL Canvas Mount */}
       <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 

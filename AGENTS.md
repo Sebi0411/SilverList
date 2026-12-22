@@ -61,6 +61,7 @@ src/
     cardDisplay.ts                      # Card sizes, badge styles, and their saved preferences
     colorUtils.ts                       # Dark/light check for tier colors
     curtainAudio.ts                     # Web Audio sounds for the Shrine / Curtain Call view
+    dialogProps.ts                      # Dialog role, label and focus handling shared by every pop-up
     exportTierListPng.ts                # Draws the board to a canvas and downloads it as PNG
     hashRoute.ts                        # Parses `#/list/...` and `#/wheel` routes
     motionFeatures.ts                   # Lazy-loaded framer-motion feature bundle
