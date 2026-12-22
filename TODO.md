@@ -14,7 +14,7 @@ Tick things off as you go. Add new manual steps under "Waiting on you".
 Do these in order. Push the website first or last, but on the same day: the commits describe problems that stay open on the live site until these steps are done.
 
 - [ ] Check that migrations `0002` to `0005` are applied to the live database; run any that are missing, in order
-- [ ] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
+- [x] Run `supabase/migrations/0006_profile_privacy_and_unique_anilist.sql` in the SQL Editor
 - [ ] Deploy the function: `supabase functions deploy anilist-auth --no-verify-jwt` (covers items 1 and 20)
 - [ ] Run `supabase/tests/rls_smoke.sql` in the SQL Editor (it undoes its own changes; a problem shows as an error starting with `FAIL`)
 - [ ] Open one shared list in two browsers and move cards in both, to check live editing
