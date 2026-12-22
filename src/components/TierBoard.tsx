@@ -219,8 +219,10 @@ const AnimeCard = memo(function AnimeCard({
       )}
 
       {/* Bottom title overlay (-inset-x-px -bottom-px prevents subpixel poster bleed on hover scale) */}
-      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#04060b] via-[#04060b]/82 to-transparent px-2 pt-7 pb-2">
-        <p className="line-clamp-2 text-[11px] leading-tight font-semibold text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)]">
+      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#04060b] via-[#04060b]/82 to-transparent px-1 pt-7 pb-1.5 sm:px-1.5 sm:pb-2">
+        <p
+          className={`line-clamp-2 text-center font-semibold break-words text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] ${CARD_SIZE_CLASSES[cardSize].title}`}
+        >
           {item.title}
         </p>
       </div>

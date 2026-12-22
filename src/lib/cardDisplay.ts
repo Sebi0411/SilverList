@@ -12,10 +12,11 @@ export const CARD_SIZE_LABELS: Record<CardSize, string> = {
 
 export const CARD_SIZE_CLASSES: Record<
   CardSize,
-  { fixed: string; emptyRowMinH: string; fullRowMinH: string; poolGrid: string }
+  { fixed: string; title: string; emptyRowMinH: string; fullRowMinH: string; poolGrid: string }
 > = {
   compact: {
     fixed: 'h-[86px] w-[62px] sm:h-[116px] sm:w-[84px]',
+    title: 'text-[8.5px] leading-[10.5px] sm:text-[10.5px] sm:leading-[13px]',
     emptyRowMinH: 'min-h-[68px] sm:min-h-[76px]',
     fullRowMinH: 'min-h-[98px] sm:min-h-[136px]',
     poolGrid:
@@ -23,6 +24,7 @@ export const CARD_SIZE_CLASSES: Record<
   },
   normal: {
     fixed: 'h-[104px] w-[74px] sm:h-[154px] sm:w-[112px]',
+    title: 'text-[9.5px] leading-[12px] sm:text-[11.5px] sm:leading-[14px]',
     emptyRowMinH: 'min-h-[76px] sm:min-h-[84px]',
     fullRowMinH: 'min-h-[118px] sm:min-h-[174px]',
     poolGrid:
@@ -30,6 +32,7 @@ export const CARD_SIZE_CLASSES: Record<
   },
   large: {
     fixed: 'h-[126px] w-[90px] sm:h-[196px] sm:w-[142px]',
+    title: 'text-[11px] leading-[14px] sm:text-[14px] sm:leading-[17px]',
     emptyRowMinH: 'min-h-[84px] sm:min-h-[94px]',
     fullRowMinH: 'min-h-[140px] sm:min-h-[216px]',
     poolGrid:

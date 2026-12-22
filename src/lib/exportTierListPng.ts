@@ -342,12 +342,14 @@ export async function exportTierListPng(
       const fontSize = cardSize === 'compact' ? 10 : cardSize === 'large' ? 13 : 11.5;
       ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
       ctx.textBaseline = 'bottom';
+      ctx.textAlign = 'center';
       const titleLines = wrapLines(ctx, item.title, cardW - 14, 2);
       const lineH = fontSize + 3;
       titleLines.forEach((ln, li) => {
         const yPos = cy + cardH - 8 - (titleLines.length - 1 - li) * lineH;
-        ctx.fillText(ln, cx + 7, yPos);
+        ctx.fillText(ln, cx + cardW / 2, yPos);
       });
+      ctx.textAlign = 'left';
 
       // Optional Score badge
       if (showScore && item.user_score > 0) {
