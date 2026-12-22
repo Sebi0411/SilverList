@@ -125,13 +125,14 @@ export interface ExportTierListPngOptions {
   cardSize: CardSize;
   showScore: boolean;
   showStatus: boolean;
+  showTitles?: boolean;
   yatoMode: boolean;
 }
 
 export async function exportTierListPng(
   options: ExportTierListPngOptions,
 ): Promise<{ filename: string; skippedImages: number }> {
-  const { list, tiers, items, cardSize, showScore, showStatus, yatoMode } = options;
+  const { list, tiers, items, cardSize, showScore, showStatus, showTitles = true, yatoMode } = options;
 
   const canvasW = 1600;
   const outerPadX = 48;
@@ -329,27 +330,28 @@ export async function exportTierListPng(
         ctx.fillRect(cx, cy, cardW, cardH);
       }
 
-      // Bottom title scrim
-      const scrim = ctx.createLinearGradient(0, cy + cardH * 0.52, 0, cy + cardH);
-      scrim.addColorStop(0, 'rgba(4, 6, 11, 0)');
-      scrim.addColorStop(0.55, 'rgba(4, 6, 11, 0.72)');
-      scrim.addColorStop(1, 'rgba(4, 6, 11, 0.96)');
-      ctx.fillStyle = scrim;
-      ctx.fillRect(cx, cy + cardH * 0.52, cardW, cardH * 0.48);
+      // Bottom title scrim & title (respects Display -> Card Titles preference)
+      if (showTitles || !img) {
+        const scrim = ctx.createLinearGradient(0, cy + cardH * 0.52, 0, cy + cardH);
+        scrim.addColorStop(0, 'rgba(4, 6, 11, 0)');
+        scrim.addColorStop(0.55, 'rgba(4, 6, 11, 0.72)');
+        scrim.addColorStop(1, 'rgba(4, 6, 11, 0.96)');
+        ctx.fillStyle = scrim;
+        ctx.fillRect(cx, cy + cardH * 0.52, cardW, cardH * 0.48);
 
-      // Card title (up to 2 lines)
-      ctx.fillStyle = '#f1f5f9';
-      const fontSize = cardSize === 'compact' ? 10 : cardSize === 'large' ? 13 : 11.5;
-      ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      ctx.textBaseline = 'bottom';
-      ctx.textAlign = 'center';
-      const titleLines = wrapLines(ctx, item.title, cardW - 14, 2);
-      const lineH = fontSize + 3;
-      titleLines.forEach((ln, li) => {
-        const yPos = cy + cardH - 8 - (titleLines.length - 1 - li) * lineH;
-        ctx.fillText(ln, cx + cardW / 2, yPos);
-      });
-      ctx.textAlign = 'left';
+        ctx.fillStyle = '#f1f5f9';
+        const fontSize = cardSize === 'compact' ? 10 : cardSize === 'large' ? 13 : 11.5;
+        ctx.font = `600 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.textBaseline = 'bottom';
+        ctx.textAlign = 'center';
+        const titleLines = wrapLines(ctx, item.title, cardW - 14, 2);
+        const lineH = fontSize + 3;
+        titleLines.forEach((ln, li) => {
+          const yPos = cy + cardH - 8 - (titleLines.length - 1 - li) * lineH;
+          ctx.fillText(ln, cx + cardW / 2, yPos);
+        });
+        ctx.textAlign = 'left';
+      }
 
       // Optional Score badge
       if (showScore && item.user_score > 0) {

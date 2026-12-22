@@ -35,14 +35,25 @@ import { useListSync } from './hooks/useListSync';
 import { parseHashRoute } from './lib/hashRoute';
 import {
   readStoredCardSize,
+  readStoredCardTitleMode,
   readStoredScoreBadgePrefs,
   readStoredStatusBadge,
   saveStoredCardSize,
+  saveStoredCardTitleMode,
   saveStoredScoreBadgePrefs,
   saveStoredStatusBadge,
   type CardSize,
+  type CardTitleMode,
 } from './lib/cardDisplay';
 import { exportTierListPng } from './lib/exportTierListPng';
+import {
+  readSharedBookmarks,
+  removeSharedBookmark,
+  saveSharedBookmarks,
+  updateSharedBookmarkTitle,
+  upsertSharedBookmark,
+  type SharedListBookmark,
+} from './lib/sharedListBookmarks';
 import { moveItemsToTiers, type CardMove } from './lib/games';
 import {
   readYorozuyaMode,
@@ -158,6 +169,9 @@ function getErrorMessage(err: unknown, fallback: string): string {
 
 export function App() {
   const [lists, setLists] = useState<TierList[]>([]);
+  const [sharedBookmarks, setSharedBookmarks] = useState<SharedListBookmark[]>(() =>
+    readSharedBookmarks(),
+  );
   const [activeMode, setActiveMode] = useState<ListMode>('manual');
   const [activeTab, setActiveTab] = useState<AppTab>(() =>
     parseHashRoute().isWheel ? 'wheel' : 'manual',
@@ -202,6 +216,7 @@ export function App() {
   const [listMenuOpen, setListMenuOpen] = useState(false);
   const [exportingPng, setExportingPng] = useState(false);
   const [cardSize, setCardSize] = useState<CardSize>(() => readStoredCardSize());
+  const [cardTitleMode, setCardTitleMode] = useState<CardTitleMode>(() => readStoredCardTitleMode());
   const [showScoreBadgeByMode, setShowScoreBadgeByMode] = useState<Record<ListMode, boolean>>(() =>
     readStoredScoreBadgePrefs(),
   );
@@ -212,6 +227,11 @@ export function App() {
   const handleChangeCardSize = useCallback((size: CardSize) => {
     setCardSize(size);
     saveStoredCardSize(size);
+  }, []);
+
+  const handleChangeCardTitleMode = useCallback((mode: CardTitleMode) => {
+    setCardTitleMode(mode);
+    saveStoredCardTitleMode(mode);
   }, []);
 
   const handleToggleScoreBadge = useCallback(() => {
@@ -299,6 +319,13 @@ export function App() {
     (listId: string, patch: Pick<TierList, 'title' | 'is_public'>) => {
       setActiveList((prev) => (prev && prev.id === listId ? { ...prev, ...patch } : prev));
       setLists((prev) => prev.map((l) => (l.id === listId ? { ...l, ...patch } : l)));
+      if (patch.title) {
+        setSharedBookmarks((prev) => {
+          const next = updateSharedBookmarkTitle(prev, listId, patch.title);
+          if (next !== prev) saveSharedBookmarks(next);
+          return next;
+        });
+      }
     },
     [],
   );
@@ -322,15 +349,41 @@ export function App() {
         const full = await fetchFullList(listId, shareCode, profileIdRef.current);
         if (reqId !== openListReqIdRef.current) return;
         if (!full) {
+          let removedDeadBookmark = false;
+          setSharedBookmarks((prev) => {
+            const next = removeSharedBookmark(prev, listId);
+            if (next !== prev) {
+              removedDeadBookmark = true;
+              saveSharedBookmarks(next);
+            }
+            return next;
+          });
           setListLoadError(
             'This list could not be opened — it may have been deleted, made private, or its share link was reset.',
           );
-          showToast('List not found or you do not have access.', 'err');
+          showToast(
+            removedDeadBookmark
+              ? 'Shared list is no longer available and was removed from your bar.'
+              : 'List not found or you do not have access.',
+            'err',
+          );
           setActiveList(null);
           setActiveListCanEdit(false);
           setTiers([]);
           setItems([]);
           return;
+        }
+        if (full.isCloud && shareCode && full.list.owner_id !== profileIdRef.current) {
+          setSharedBookmarks((prev) => {
+            const next = upsertSharedBookmark(prev, {
+              listId: full.list.id,
+              shareCode,
+              title: full.list.title,
+              mode: full.list.mode,
+            });
+            saveSharedBookmarks(next);
+            return next;
+          });
         }
         setActiveList(full.list);
         setActiveListIsCloud(full.isCloud);
@@ -568,6 +621,26 @@ export function App() {
   // Tell other open clients to refetch after a save has landed.
   // (Realtime sync & presence live in useListSync.)
 
+  const handleSelectSharedBookmark = async (bookmark: SharedListBookmark) => {
+    setListLoadError(null);
+    const targetHash = `#/list/${bookmark.listId}?share=${encodeURIComponent(bookmark.shareCode)}`;
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    } else {
+      setShareCodeInUrl(bookmark.shareCode);
+      await openList(bookmark.listId, bookmark.shareCode);
+    }
+  };
+
+  const handleRemoveSharedBookmark = (listId: string) => {
+    setSharedBookmarks((prev) => {
+      const next = removeSharedBookmark(prev, listId);
+      if (next !== prev) saveSharedBookmarks(next);
+      return next;
+    });
+    showToast('Removed shared list from your bar');
+  };
+
   const handleTabChange = async (tab: AppTab) => {
     if (tab !== activeTab) {
       playTabSwitch();
@@ -594,6 +667,11 @@ export function App() {
         await openList(matching.id, null);
       }
     } else {
+      const savedShared = sharedBookmarks.find((b) => b.mode === tab);
+      if (savedShared) {
+        await handleSelectSharedBookmark(savedShared);
+        return;
+      }
       openListReqIdRef.current++;
       setLoadingList(false);
       setShareCodeInUrl(null);
@@ -735,6 +813,7 @@ export function App() {
         cardSize,
         showScore,
         showStatus: showStatusBadge,
+        showTitles: cardTitleMode === 'always',
         yatoMode,
       });
       if (skippedImages > 0) {
@@ -1099,6 +1178,11 @@ export function App() {
     }
     try {
       await runSave(() => updateListMeta(activeList.id, { title: cleanTitle }, isCloud));
+      setSharedBookmarks((prev) => {
+        const next = updateSharedBookmarkTitle(prev, activeList.id, cleanTitle);
+        if (next !== prev) saveSharedBookmarks(next);
+        return next;
+      });
       notifyPeers();
     } catch (err) {
       showToast(getErrorMessage(err, 'Failed to save list title.'), 'err');
@@ -1176,8 +1260,11 @@ export function App() {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         lists={lists}
+        sharedBookmarks={sharedBookmarks}
         activeList={activeList}
         onSelectList={handleSelectList}
+        onSelectSharedBookmark={handleSelectSharedBookmark}
+        onRemoveSharedBookmark={handleRemoveSharedBookmark}
         onReorderLists={handleReorderLists}
         onCreateList={handleCreateList}
         profile={profile}
@@ -1506,9 +1593,11 @@ export function App() {
                   onOpenGames={() => setGamesOpen(true)}
                   onAddAnime={handleAddSingleAnime}
                   cardSize={cardSize}
+                  cardTitleMode={cardTitleMode}
                   showScoreBadge={showScoreBadgeByMode[activeList.mode]}
                   showStatusBadge={showStatusBadge}
                   onChangeCardSize={handleChangeCardSize}
+                  onChangeCardTitleMode={handleChangeCardTitleMode}
                   onToggleScoreBadge={handleToggleScoreBadge}
                   onToggleStatusBadge={handleToggleStatusBadge}
                   readOnly={readOnly}

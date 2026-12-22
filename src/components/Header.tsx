@@ -28,8 +28,10 @@ import {
   Disc3,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { AppTab, ListMode, PresenceMember, TierList, UserProfile } from '../types';
+import type { SharedListBookmark } from '../lib/sharedListBookmarks';
 
 interface SortableListChipProps {
   list: TierList;
@@ -82,8 +84,11 @@ interface HeaderProps {
   activeTab: AppTab;
   onTabChange: (tab: AppTab) => void;
   lists: TierList[];
+  sharedBookmarks: SharedListBookmark[];
   activeList: TierList | null;
   onSelectList: (listId: string) => void;
+  onSelectSharedBookmark: (bookmark: SharedListBookmark) => void;
+  onRemoveSharedBookmark: (listId: string) => void;
   onReorderLists: (mode: ListMode, orderedIds: string[]) => void;
   onCreateList: (mode: ListMode) => void;
   profile: UserProfile | null;
@@ -112,8 +117,11 @@ export function Header({
   activeTab,
   onTabChange,
   lists,
+  sharedBookmarks,
   activeList,
   onSelectList,
+  onSelectSharedBookmark,
+  onRemoveSharedBookmark,
   onReorderLists,
   onCreateList,
   profile,
@@ -173,6 +181,9 @@ export function Header({
 
   const isWheelTab = activeTab === 'wheel';
   const modeLists = isWheelTab ? [] : lists.filter((l) => l.mode === activeTab);
+  const modeSharedBookmarks = isWheelTab
+    ? []
+    : sharedBookmarks.filter((b) => b.mode === activeTab && !modeLists.some((l) => l.id === b.listId));
 
   const listSensors = useSensors(
     useSensor(PointerSensor, {
@@ -335,26 +346,17 @@ export function Header({
 
           {canOpenCurtainCall && onOpenCurtainCall && (
             <m.button
-              whileHover={{ y: -1, scale: 1.02 }}
+              whileHover={{ y: -1 }}
               whileTap={{ scale: 0.96 }}
               onClick={onOpenCurtainCall}
               aria-label="Open Shrine"
               title="Open Shrine — 3D WebGL Pantheon"
-              className="group inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 text-sm font-extrabold text-white transition lg:kinetic-skew lg:h-auto lg:w-auto lg:px-3.5 lg:py-2"
-              style={{
-                borderColor: 'var(--sl-accent-border)',
-                background: yatoMode
-                  ? 'linear-gradient(135deg, rgba(185,28,28,0.34), rgba(15,10,18,0.92))'
-                  : 'linear-gradient(135deg, rgba(56,189,248,0.22), rgba(10,15,28,0.92))',
-                boxShadow: '3px 3px 0px var(--sl-panel-shadow), 0 0 22px -6px var(--sl-accent-glow)',
-              }}
+              className="group inline-flex h-9 w-9 items-center justify-center rounded-lg border-2 border-white/[0.16] bg-white/[0.06] text-sm font-bold text-slate-100 shadow-[3px_3px_0px_rgba(0,0,0,0.65)] transition hover:border-white/35 hover:bg-white/[0.12] lg:kinetic-skew lg:h-auto lg:w-auto lg:px-3.5 lg:py-2"
             >
               <span className="inline-flex items-center gap-2 lg:kinetic-unskew">
                 <span
-                  className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border text-[11px] font-black leading-none"
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-white/[0.16] bg-white/[0.06] text-[11px] font-black leading-none"
                   style={{
-                    borderColor: 'var(--sl-accent-border)',
-                    backgroundColor: yatoMode ? 'rgba(220,38,38,0.28)' : 'rgba(56,189,248,0.18)',
                     color: 'var(--sl-accent-soft)',
                     fontFamily: 'var(--font-serif-jp)',
                   }}
@@ -509,9 +511,45 @@ export function Header({
                 ))}
               </SortableContext>
             </DndContext>
+            {modeSharedBookmarks.map((bm) => {
+              const isActive = activeList?.id === bm.listId;
+              return (
+                <div
+                  key={bm.listId}
+                  className={`kinetic-skew group inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border pl-2.5 pr-1 py-1 text-xs font-bold tracking-wide transition ${
+                    isActive
+                      ? 'accent-chip-active'
+                      : 'border-white/[0.08] bg-white/[0.03] text-slate-400 hover:border-white/20 hover:text-slate-100'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSelectSharedBookmark(bm)}
+                    title={`Open saved shared list: ${bm.title}`}
+                    className="kinetic-unskew inline-flex cursor-pointer items-center gap-1.5"
+                  >
+                    <Link2 className="h-3 w-3 shrink-0 opacity-75" style={{ color: 'var(--sl-accent-soft)' }} />
+                    <span>{bm.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onRemoveSharedBookmark(bm.listId);
+                    }}
+                    title="Remove from saved lists"
+                    aria-label={`Remove ${bm.title} from saved lists`}
+                    className="kinetic-unskew ml-0.5 inline-flex h-4 w-4 cursor-pointer items-center justify-center rounded text-slate-500 transition hover:bg-white/10 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
             {activeList &&
               activeList.mode === activeTab &&
-              !modeLists.some((l) => l.id === activeList.id) && (
+              !modeLists.some((l) => l.id === activeList.id) &&
+              !modeSharedBookmarks.some((b) => b.listId === activeList.id) && (
                 <span className="accent-chip-active kinetic-skew whitespace-nowrap rounded-md border px-3 py-1 text-xs font-bold">
                   <span className="kinetic-unskew inline-block">
                     {activeList.title} {isGuestShareSession ? '(Shared)' : '(Public)'}

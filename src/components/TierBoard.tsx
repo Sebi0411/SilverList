@@ -50,6 +50,7 @@ import {
   getTierKanji,
   WATCH_STATUS_BADGES,
   type CardSize,
+  type CardTitleMode,
 } from '../lib/cardDisplay';
 import { RouletteModal } from './RouletteModal';
 import { CardInspectModal } from './CardInspectModal';
@@ -88,9 +89,11 @@ interface TierBoardProps {
   onOpenGames: () => void;
   onAddAnime?: (anime: AniListSearchResult) => Promise<void> | void;
   cardSize: CardSize;
+  cardTitleMode: CardTitleMode;
   showScoreBadge: boolean;
   showStatusBadge: boolean;
   onChangeCardSize: (size: CardSize) => void;
+  onChangeCardTitleMode: (mode: CardTitleMode) => void;
   onToggleScoreBadge: () => void;
   onToggleStatusBadge: () => void;
   readOnly?: boolean;
@@ -106,6 +109,7 @@ const AnimeCard = memo(function AnimeCard({
   showScore = true,
   showStatus = false,
   cardSize = 'normal',
+  titleMode = 'always',
   accentColor,
   dropFx,
   isTopTier = false,
@@ -120,6 +124,7 @@ const AnimeCard = memo(function AnimeCard({
   showScore?: boolean;
   showStatus?: boolean;
   cardSize?: CardSize;
+  titleMode?: CardTitleMode;
   accentColor?: string;
   dropFx?: DropFxState | null;
   isTopTier?: boolean;
@@ -219,7 +224,13 @@ const AnimeCard = memo(function AnimeCard({
       )}
 
       {/* Bottom title overlay (-inset-x-px -bottom-px prevents subpixel poster bleed on hover scale) */}
-      <div className="pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#04060b] via-[#04060b]/82 to-transparent px-1 pt-7 pb-1.5 sm:px-1.5 sm:pb-2">
+      <div
+        className={`pointer-events-none absolute -inset-x-px -bottom-px bg-gradient-to-t from-[#04060b] via-[#04060b]/82 to-transparent px-1 pt-7 pb-1.5 sm:px-1.5 sm:pb-2 ${
+          !overlay && titleMode === 'hover'
+            ? 'opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100'
+            : ''
+        }`}
+      >
         <p
           className={`line-clamp-2 text-center font-semibold break-words text-slate-100 [text-shadow:0_1px_2px_rgba(0,0,0,0.95)] ${CARD_SIZE_CLASSES[cardSize].title}`}
         >
@@ -387,6 +398,7 @@ interface CardListProps {
   showScore: boolean;
   showStatus: boolean;
   cardSize: CardSize;
+  titleMode: CardTitleMode;
   accentColor?: string;
   dropFx: DropFxState | null;
   isDropTarget: boolean;
@@ -407,6 +419,7 @@ const CardList = memo(
     showScore,
     showStatus,
     cardSize,
+    titleMode,
     accentColor,
     dropFx,
     isDropTarget,
@@ -435,6 +448,7 @@ const CardList = memo(
               showScore={showScore}
               showStatus={showStatus}
               cardSize={cardSize}
+              titleMode={titleMode}
               accentColor={accentColor}
               dropFx={dropFx?.id === item.id ? dropFx : null}
               isTopTier={isTopTier}
@@ -451,6 +465,7 @@ const CardList = memo(
         showScore,
         showStatus,
         cardSize,
+        titleMode,
         accentColor,
         dropFx,
         isTopTier,
@@ -543,9 +558,11 @@ export function TierBoard({
   onOpenGames,
   onAddAnime,
   cardSize,
+  cardTitleMode,
   showScoreBadge,
   showStatusBadge,
   onChangeCardSize,
+  onChangeCardTitleMode,
   onToggleScoreBadge,
   onToggleStatusBadge,
   readOnly = false,
@@ -1168,6 +1185,34 @@ export function TierBoard({
 
                   <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
                     <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      Card Titles
+                    </span>
+                    <div className="grid grid-cols-2 gap-1 rounded-lg border border-white/[0.08] bg-[#06080d] p-0.5">
+                      {(
+                        [
+                          { id: 'always', label: 'Always on' },
+                          { id: 'hover', label: 'On hover' },
+                        ] as { id: CardTitleMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onChangeCardTitleMode(opt.id)}
+                          aria-pressed={cardTitleMode === opt.id}
+                          className={`rounded-md px-2 py-1.5 text-[11px] font-bold transition ${
+                            cardTitleMode === opt.id
+                              ? 'accent-tab-active border'
+                              : 'border border-transparent text-slate-400 hover:text-slate-100'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-white/[0.08] pt-2.5">
+                    <span className="block text-[11px] font-bold uppercase tracking-wider text-slate-400">
                       Card Badges
                     </span>
                     <button
@@ -1216,27 +1261,27 @@ export function TierBoard({
         </div>
 
         <div className="flex w-full flex-wrap items-center gap-1.5 sm:gap-2 lg:w-auto">
-          {unrankedItems.length > 0 && (
-            <button
-              onClick={() => setRouletteOpen(true)}
-              className="accent-tab-active inline-flex flex-1 items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-bold transition hover:brightness-115 active:scale-[0.97] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
-              title="Spin a random anime from your Unranked Pool"
-            >
-              <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
-                <Dices className="h-4 w-4 shrink-0" />
-                <span>Roulette</span>
-              </span>
-            </button>
-          )}
           {items.length > 0 && (
             <button
               onClick={onOpenGames}
-              className="inline-flex flex-1 items-center justify-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-2.5 py-2 text-xs font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
+              className="accent-tab-active inline-flex flex-1 items-center justify-center rounded-lg border px-2.5 py-2 text-xs font-bold transition hover:brightness-115 active:scale-[0.97] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
               title="Play a game with this list"
             >
               <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
-                <Gamepad2 className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+                <Gamepad2 className="h-4 w-4 shrink-0" />
                 <span>Games</span>
+              </span>
+            </button>
+          )}
+          {unrankedItems.length > 0 && (
+            <button
+              onClick={() => setRouletteOpen(true)}
+              className="inline-flex flex-1 items-center justify-center rounded-lg border-2 border-white/[0.15] bg-white/[0.05] px-2.5 py-2 text-xs font-bold text-slate-100 transition hover:border-white/35 hover:bg-white/[0.1] sm:kinetic-skew sm:flex-none sm:px-4 sm:text-sm"
+              title="Spin a random anime from your Unranked Pool"
+            >
+              <span className="inline-flex items-center gap-1.5 sm:kinetic-unskew sm:gap-2">
+                <Dices className="h-4 w-4 shrink-0" style={{ color: 'var(--sl-accent-soft)' }} />
+                <span>Roulette</span>
               </span>
             </button>
           )}
@@ -1384,6 +1429,7 @@ export function TierBoard({
                     showScore={showScoreBadge}
                     showStatus={showStatusBadge}
                     cardSize={cardSize}
+                    titleMode={cardTitleMode}
                     accentColor={displayColor}
                     dropFx={dropFx}
                     isTopTier={index === 0}
@@ -1640,6 +1686,7 @@ export function TierBoard({
                 showScore={showScoreBadge}
                 showStatus={showStatusBadge}
                 cardSize={cardSize}
+                titleMode={cardTitleMode}
                 dropFx={dropFx}
                 isDropTarget={Boolean(
                   activeId &&
@@ -1665,6 +1712,7 @@ export function TierBoard({
                 showScore={showScoreBadge}
                 showStatus={showStatusBadge}
                 cardSize={cardSize}
+                titleMode={cardTitleMode}
               />
             </div>
           ) : null}

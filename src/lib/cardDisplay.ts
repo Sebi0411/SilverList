@@ -1,6 +1,7 @@
 import type { ListMode } from '../types';
 
 export type CardSize = 'compact' | 'normal' | 'large';
+export type CardTitleMode = 'always' | 'hover';
 
 export const CARD_SIZE_ORDER: CardSize[] = ['compact', 'normal', 'large'];
 
@@ -87,8 +88,27 @@ export const WATCH_STATUS_BADGES: Record<string, StatusBadgeStyle> = {
 };
 
 const CARD_SIZE_KEY = 'silverlist_card_size_v1';
+const CARD_TITLE_MODE_KEY = 'silverlist_card_title_mode_v1';
 const SHOW_SCORE_KEY = 'silverlist_show_score_badge_v1';
 const SHOW_STATUS_KEY = 'silverlist_show_status_badge_v1';
+
+export function readStoredCardTitleMode(): CardTitleMode {
+  try {
+    const raw = localStorage.getItem(CARD_TITLE_MODE_KEY);
+    if (raw === 'always' || raw === 'hover') return raw;
+  } catch {
+    // ignore storage errors
+  }
+  return 'always';
+}
+
+export function saveStoredCardTitleMode(mode: CardTitleMode): void {
+  try {
+    localStorage.setItem(CARD_TITLE_MODE_KEY, mode);
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function readStoredCardSize(): CardSize {
   try {
