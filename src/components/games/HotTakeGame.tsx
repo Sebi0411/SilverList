@@ -98,9 +98,12 @@ export function HotTakeGame({ tiers, items }: GameProps) {
         </p>
       ) : (
         <div>
-          <h3 className="mb-2 text-center text-xs font-bold tracking-wider text-slate-400 uppercase">
+          <h3 className="text-center text-xs font-bold tracking-wider text-slate-400 uppercase">
             Worst crimes
           </h3>
+          <p className="mt-0.5 mb-2.5 text-center text-[11px] text-slate-500">
+            Ranked relative to this list, using your same tier sizes
+          </p>
           <ul className="space-y-2">
             {worst.map(({ item, tier, worldTier, average }) => (
               <li
